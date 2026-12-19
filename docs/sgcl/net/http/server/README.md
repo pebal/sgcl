@@ -21,7 +21,7 @@ namespace sgcl::net::http {
 connection, and [shutdown](shutdown.md) or [close](close.md) ends it. A handler is a function of
 `(request, response_writer)` that returns `void`, for one that never waits (a [write](../response_writer/write.md) only
 buffers), or `async::task<>`, for one that reads the body or calls another service; the server tells the two apart
-by the type. The same handlers serve HTTP/1.1 and HTTP/2, on a plain port and over TLS 1.3
+by the type. The same handlers serve HTTP/1.1 and HTTP/2, on a plain port and over TLS
 ([serve_tls](serve_tls.md), or a listener of [tls::listen](../../tls/listen.md)); over TLS a handler reads the
 client's certificate, when the config asks for one, and whether its session was resumed through the request's
 [tls](../request/tls.md).

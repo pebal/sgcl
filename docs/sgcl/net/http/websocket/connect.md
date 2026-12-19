@@ -23,7 +23,8 @@ settings is [client::websocket](../client/websocket.md).
   a handler.
 - (3–4) The same for a task.
 
-`ws://` and `wss://` (and `http://`, `https://` as the same); `wss://` is TLS 1.3 with ALPN `http/1.1` alone.
+`ws://` and `wss://` (and `http://`, `https://` as the same); `wss://` is TLS 1.3 (or
+1.2, to a server without 1.3) with ALPN `http/1.1` alone.
 Through an HTTP proxy the connection goes through a `CONNECT` tunnel, never as a forwarded request. A
 `Proxy-Authorization` among the fields of `o` is left out of the handshake on every route, since the origin would read
 it; a tunnel's `CONNECT` carries the proxy URL's credentials alone.

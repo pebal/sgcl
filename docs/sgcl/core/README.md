@@ -249,7 +249,7 @@ it, a family of their own ([concurrent::family::queue](../concurrent/family/queu
 ## Views and algorithms of ranges
 
 The views and the algorithms of the standard library's ranges and the ones C++23 adds, for the library's C++20:
-each C++23 item the standard's when the build has it, the library's own otherwise (DESIGN 528). Included apart
+each C++23 item the standard's when the build has it, the library's own otherwise. Included apart
 from `sgcl/core.h`, by `sgcl/core/ranges.h`.
 
 | Namespace | Header | Description |
@@ -260,7 +260,7 @@ from `sgcl/core.h`, by `sgcl/core/ranges.h`.
 ## Multidimensional views
 
 C++23's `<mdspan>` and C++26's `submdspan` and `dims`: the standard's own where the build has them, the library's
-own otherwise (DESIGN 528, 611); and the library's own `mdslice`, which holds its elements' owner. Included apart
+own otherwise; and the library's own `mdslice`, which holds its elements' owner. Included apart
 from `sgcl/core.h`, by `sgcl/core/mdspan.h`.
 
 | Class | Header | Description |

@@ -9,7 +9,7 @@ explicit transliterator(const string& id);    // (2)
 
 1. The identity: [transform](transform.md) gives the text back; its ID is `Any-Null`.
 2. The transform a literal of the program names: [find](find.md)'s value, or `bad_expected_access<transform_error>`
-   with find's error (DESIGN 234). An ID read from outside the program is found.
+   with find's error. An ID read from outside the program is found.
 
 ## Parameters
 

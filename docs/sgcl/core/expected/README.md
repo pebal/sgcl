@@ -33,7 +33,7 @@ The interface is that of `std::expected`, with two departures that make it simpl
 a `T` is wanted, with no `*`: an `expected<T, E>` converts to its value, and to anything its value converts to, so
 that a result is passed on as it comes, and the conversion without a value throws as `value()` does
 ([value, operator U](value.md)). And `*` and `->` are checked: `std::expected`'s are undefined without a
-value, these throw `bad_expected_access<E>` (DESIGN 220). The rest is `std::expected`'s, `expected<void, E>` for a
+value, these throw `bad_expected_access<E>`. The rest is `std::expected`'s, `expected<void, E>` for a
 success without a value included. Nothing is `constexpr`, and the `expected` of pointer-free types is what
 `std::expected` is for. A Go function returns `(T, error)`, two values side by side, and the caller checks the
 error by hand; here the two are one value, which the monadic operations chain and which throws when its value is

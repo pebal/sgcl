@@ -129,8 +129,8 @@ changes under the same path:
 The six entries whose oracle is ICU (`dictionary_tables`, `calendar_oracle`, `spell_units_oracle`, `cldr_vectors`,
 `message_vectors`, `translit_vectors`) build their oracle and run it against Homebrew's `icu4c@<major>`, the major
 version the committed file of the entry's `icu` names (`ICU 78`), checked by that keg's `unicode/uvernum.h`; where it
-is not installed the entry skips with `needs <prefix>/include/unicode/uvernum.h of ICU <major> (<file> was made by ICU
-<major>)`. Homebrew's `icu4c` follows the newest ICU (it moved from 78 to 79 on 2026-12-01, whose locale data changes
+is not installed the entry skips with
+`needs <prefix>/include/unicode/uvernum.h of ICU <major> (<file> was made by ICU <major>)`. Homebrew's `icu4c` follows the newest ICU (it moved from 78 to 79 on 2026-12-01, whose locale data changes
 those files), so the keg of the outputs' version is named, never `icu4c`. Regenerating them with a newer ICU changes
 the version they name, and the entries follow.
 

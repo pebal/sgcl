@@ -91,6 +91,7 @@ runs the whole algorithm first. On a mixed line of fifty-one bytes:
 The benchmark is in the tree, so the next change has something to measure against rather than starting over:
 
 ```sh
+cmake -S . -B <build> -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON
 cmake --build <build> --target bench_identifier
 <build>/benchmarks/bench_identifier casefold latin     # and: upper, compat, folded
 <build>/benchmarks/bench_identifier skeleton ascii
@@ -268,6 +269,7 @@ The benchmark is in the tree ([benchmarks/txt/format.cpp](../../../benchmarks/tx
 has something to measure against rather than starting over:
 
 ```sh
+cmake -S . -B <build> -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON
 cmake --build <build> --target bench_format
 <build>/benchmarks/bench_format sgcl padded      # and: std padded
 <build>/benchmarks/bench_format sgcl list

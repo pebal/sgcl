@@ -53,9 +53,8 @@ descriptors); then no handler is installed, and a later call tries again. On Win
 
 ## Notes
 
-- POSIX for now (`sigaction`, a pipe): macOS, Linux, the BSDs; Windows comes with the platform matrix, and until
-  then the call compiles there and throws. `SIGKILL` and `SIGSTOP` cannot be caught, and a registration for them
-  fails silently, as `sigaction` does.
+- POSIX for now (`sigaction`, a pipe): macOS, Linux, the BSDs; on Windows the call compiles and throws. `SIGKILL`
+  and `SIGSTOP` cannot be caught, and a registration for them fails silently, as `sigaction` does.
 - A registration replaces the disposition of the number for the whole process: a handler the program had
   installed is saved and no longer runs until [reset_signals](reset_signals.md). The handler installed sets
   `SA_RESTART`, so a system call the signal interrupts is restarted, as in Go.

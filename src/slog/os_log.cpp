@@ -16,8 +16,19 @@
 
 #include <cstdint>
 
+// The message's buffer is made by clang's __builtin_os_log_format, which GCC
+// has not: a library it builds on macOS writes nothing there and answers as
+// one on another system does
+#define SGCL_SLOG_OS_LOG 0
+#if defined(__APPLE__) && defined(__has_builtin)
+#if __has_builtin(__builtin_os_log_format) && __has_builtin(__builtin_os_log_format_buffer_size)
+#undef SGCL_SLOG_OS_LOG
+#define SGCL_SLOG_OS_LOG 1
+#endif
+#endif
+
 namespace sgcl::inline v1::slog::detail::apple_log {
-#if (defined(__APPLE__))
+#if SGCL_SLOG_OS_LOG
     void write(Log log, uint8_t type, const char* text) noexcept {
         __attribute__((section("__TEXT,__oslogstring,cstring_literals"))) static const char format[] = "%{public}s";
         alignas(16) uint8_t buffer[__builtin_os_log_format_buffer_size("%{public}s", text)];
@@ -32,14 +43,14 @@ namespace sgcl::inline v1::slog {
     : _s(make_tracked<detail::OsLogState>()) {
         _s->subsystem = subsystem;
         _s->category = category;
-#if defined(__APPLE__)
+#if SGCL_SLOG_OS_LOG
         _s->log = detail::apple_log::sgcl_os_log_create(_s->subsystem.c_str(), _s->category.c_str());
 #endif
     }
 
     namespace detail {
         namespace {
-#if defined(__APPLE__)
+#if SGCL_SLOG_OS_LOG
             // The log's type of a level: debug as debug, info as info, warn
             // as the default type, error and above as error
             uint8_t os_log_type(slog::level l) noexcept {
@@ -52,7 +63,7 @@ namespace sgcl::inline v1::slog {
 #endif
 
             void os_log_handle(const OsLogState& s, const record& r) {
-#if defined(__APPLE__)
+#if SGCL_SLOG_OS_LOG
                 const uint8_t type = os_log_type(r.level());
                 if (!apple_log::sgcl_os_log_type_enabled(s.log, type)) {
                     return;
@@ -83,7 +94,7 @@ namespace sgcl::inline v1::slog {
             }
 
             bool os_log_enabled(const OsLogState& s, slog::level l) noexcept {
-#if defined(__APPLE__)
+#if SGCL_SLOG_OS_LOG
                 return apple_log::sgcl_os_log_type_enabled(s.log, os_log_type(l));
 #else
                 (void)s;

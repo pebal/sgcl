@@ -56,7 +56,7 @@ function, which takes the member as the full class and keeps that slice.
 ## Value
 
 None. The family is static: a function keeps the member's slice, `slice<const T>` with the member's owner, never
-an erased object (DESIGN 786).
+an erased object.
 
 ## The form of a function
 

@@ -16,7 +16,7 @@ one is ignored, as the XDG base directory specification says). A program
 keeps its own under it, `io::path::join(*io::cache_dir(), "myapp")`. The directory is named, not made.
 
 In a [simulated run](../sim/README.md), on its thread, the home is the machine's, as
-[home_dir](home_dir.md) answers it there, on every platform (DESIGN 1585), and the environment the machine's.
+[home_dir](home_dir.md) answers it there, on every platform, and the environment the machine's.
 
 ## Parameters
 

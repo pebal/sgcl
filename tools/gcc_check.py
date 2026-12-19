@@ -29,7 +29,11 @@ template is not a new finding: the baseline's count of a line is the number
 of source lines that carry it). A finding the
 baseline holds is listed as baselined and does not fail the run; a baseline
 entry that matches nothing any more is reported as fixed (rewrite the file
-with --write-baseline). A diagnostic inside the standard library (an
+with --write-baseline). The baseline holds warnings alone: a frozen warning is
+a decision, a frozen error is a header no program compiled with GCC can
+include. A baseline with an error in it is refused (exit 2, the entries
+named, nothing compiled), and --write-baseline writes none while there is an
+error (exit 1, the file as it was). A diagnostic inside the standard library (an
 instantiation a header of the tree causes) is a finding of that header of
 libstdc++, shown as <bits/x.h>:line, keyed by GCC's text: a new GCC moves
 such lines, and the baseline is rewritten with it.
@@ -60,8 +64,8 @@ compiles N headers the memo answered again; a difference drops the memo and
 exits 2.
 
 Exit status: 0 nothing new, 1 a new finding, 2 a header the compiler could
-not read as a unit (a crash, a fatal error without a diagnostic), 77 no
-compiler. The run time of the whole check is printed on the last line.
+not read as a unit (a crash, a fatal error without a diagnostic) or a baseline
+holding an error, 77 no compiler. The run time of the whole check is printed on the last line.
 Not wired into the build; its own test is the ctest gcc_check_test.
 """
 
@@ -226,12 +230,17 @@ def read_baseline(path):
     return entries
 
 
+def frozen_errors(entries):
+    """the baseline's entries that are errors, which it may not hold"""
+    return sorted(k for k in entries if k[1] != "warning")
+
+
 def write_baseline(path, keys, cxx_version):
     with open(path, "w", encoding="utf-8") as f:
         f.write("# The GCC check's findings frozen on the day the check came (tools/gcc_check.py, DESIGN 737).\n")
         f.write("# One line per finding: file, kind, message and the text of its line, white space collapsed,\n")
         f.write("# tab-separated. A finding listed here does not fail the check; a fix leaves its line to\n")
-        f.write("# --write-baseline. Compiler: %s.\n" % cxx_version)
+        f.write("# --write-baseline. Warnings alone: an error is refused here. Compiler: %s.\n" % cxx_version)
         for k in sorted(keys.elements()):
             f.write("\t".join(k) + "\n")
 
@@ -286,6 +295,13 @@ def main():
     table_path = a.table or os.path.join(root, "tools", "header_budget.txt")
     if a.write_baseline and a.headers:
         sys.stderr.write("gcc_check: --write-baseline needs the whole tree (no headers named)\n")
+        return 2
+    frozen = [] if a.write_baseline else frozen_errors(read_baseline(baseline_path))
+    if frozen:
+        for k in frozen:
+            print("gcc_check: an error in the baseline: %s: %s: %s" % (k[0], k[2], k[3]))
+        print("gcc_check: %s holds %d %s: fix the header; no error is frozen" % (
+            baseline_path, len(frozen), "error" if len(frozen) == 1 else "errors"))
         return 2
     cxx = find_compiler(a.cxx)
     if cxx is None:
@@ -397,7 +413,10 @@ def main():
             print("  %-12s %4d  %s" % (m, n, c))
         print("== slowest: " + ", ".join("%s %.1f s" % (h, t) for t, h in sorted(times, reverse=True)[:5]))
 
-    if a.write_baseline and not failed:
+    unfrozen = a.write_baseline and bool(frozen_errors(current))
+    if unfrozen:
+        print("gcc_check: baseline not written: an error is not frozen, fix the header")
+    elif a.write_baseline and not failed:
         write_baseline(baseline_path, current, version)
         print("gcc_check: baseline written, %d entries" % sum(current.values()))
     new = sum(1 for r in rows if r[4] == "NEW")
@@ -406,7 +425,7 @@ def main():
         len(headers), len(rows), errors, len(rows) - errors, new, len(rows) - new, fixed, elapsed, a.jobs, version))
     if failed:
         return 2
-    if new and not a.write_baseline:
+    if unfrozen or (new and not a.write_baseline):
         return 1
     return 0
 

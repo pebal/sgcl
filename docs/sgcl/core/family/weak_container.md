@@ -53,7 +53,7 @@ the shared code and keeps the line that declares the family.
 ## Value
 
 None. The family is static: its operations are called per object, and nothing keeps a container of an erased
-type past the call (DESIGN 786).
+type past the call.
 
 ## The form of a function
 

@@ -227,7 +227,7 @@ not verify with its public key.
 | [snmp](snmp/README.md) | `snmp.h` (`snmp/snmp.h`) | SNMP (RFC 3411–3418): a manager's client of v3 and v2c (get, walk, set), an agent of the program's values, USM with SHA-2 and AES, traps and informs sent and received |
 | [spf](spf/README.md) | `spf.h` | the Sender Policy Framework (RFC 7208): whether a domain lets a host send its mail, every mechanism, macro and limit |
 | [ssh](ssh/README.md) | `ssh.h` (`ssh/ssh.h`) | SSH, both sides: a client with sessions, commands and forwarding both ways, a server with authentication by callbacks and a handler of sessions, keys, known_hosts, authorized_keys, the agent |
-| [tls](tls/README.md) | `tls.h`, `tls/error.h` | TLS 1.3 over the module's connections, both sides, and a client's TLS 1.2: connect, listen, the config, the identity, the state, client certificates, session resumption (the session cache, the ticket keys); the alerts and certificate failures as errors of the category `"tls"` |
+| [tls](tls/README.md) | `tls.h`, `tls/error.h` | TLS 1.3 over the module's connections, and TLS 1.2 for a peer without 1.3, both sides of each: connect, listen, the config, the identity, the state, client certificates, session resumption (the session cache, the ticket keys); the alerts and certificate failures as errors of the category `"tls"` |
 | [tls_rpt](tls_rpt/README.md) | `tls_rpt.h` (`tls_rpt/tls_rpt.h`) | SMTP TLS Reporting (RFC 8460): a sender's sessions recorded, the daily reports made, sent by mail or HTTPS, and received |
 | [webdav](webdav/README.md) | `webdav.h` (`webdav/webdav.h`) | WebDAV both ways (RFC 4918, classes 1 and 2): a server of a directory as an HTTP handler, every path kept within it, properties and locks; a client of a server's tree |
 

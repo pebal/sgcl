@@ -48,7 +48,7 @@ the client against `sftp-server` behind `sshd`.
    file's time that version 3 cannot carry (before 1970 or after 2106-02-07) is sent as no time, where `sftp-server`
    sends another date ([serve](serve.md)'s notes).
 7. A hook per request on the server's side is [server_options](server_options.md)`::authorize`: the mapping of a
-   name to the tree's and its authorization, decided before the tree is looked at (DESIGN 534), the user's own links
+   name to the tree's and its authorization, decided before the tree is looked at, the user's own links
    kept in the area the name maps to. A [memory_fs](../../io/memory_fs.md) served keeps within its limits: a client
    cannot grow it past them.
 8. Not here: the versions after 3 (4 to 6, which no server in use speaks), `copy-data`, `users-groups-by-id@openssh.com`

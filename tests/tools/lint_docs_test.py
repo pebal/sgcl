@@ -36,7 +36,9 @@ a provider page without `## Rules`, an unlinked row, a class
 without its group, a names block without the families line, one that
 misses a tag and one that lists a tag the header does not, a value page without `logic_error` or the lvalue, each
 removed form in prose and in a program, a quoted include of a header of the tree in a names
-block, in its remark and in a program (a quoted name of no file of the tree passes; DESIGN 1024). The
+block, in its remark and in a program (a quoted name of no file of the tree passes; DESIGN 1024), a
+citation of the record of decisions, of a rule file, of `.agent/` and of a package's number, in a reference page, in a
+program's comment, over a line break, and in the pages outside docs/sgcl that a whole run reads for that rule alone. The
 results a program drops (STYLE, section 2;
 DESIGN 981): a `(void)` cast of a call, one before a [[nodiscard]] call without
 its mark, the mark on a call that is not [[nodiscard]], a cast spread over
@@ -927,7 +929,35 @@ public:
 TEXT_GROUP = (BOX, '## See also', '## Member functions\n\n#### From mixin::text\n\nThe provider '
                                   '[mixin::text](../mixin/text.md) gives the characters.\n\n## See also')
 
+CITED = 'private-reference'
 MISTAKES = [
+    ('the record of decisions cited by a number',
+     [(FILE, 'A reader of the test.', 'A reader of the test (DESIGN 12).')], {(FILE, CITED)}),
+    ('the record of decisions cited, its number on the next line',
+     [(FILE, 'A reader of the test.', 'A reader of the test (DESIGN\n12).')], {(FILE, CITED)}),
+    ('the file of the record of decisions named',
+     [(FILE, 'A reader of the test.', 'A reader of the test, as DESIGN.md says.')], {(FILE, CITED)}),
+    ('a rule file cited by a section', [(READER, 'derives nothing yet.', 'derives nothing yet (RULES 3.1).')],
+     {(READER, CITED)}),
+    ('the rule file of the families cited', [(READER, 'derives nothing yet.', 'derives nothing yet: MIXINS.md §3.')],
+     {(READER, CITED)}),
+    ('the directory of the rule files named',
+     [(FILE, 'A reader of the test.', 'A reader of the test, its notes in `.agent/handoff`.')], {(FILE, CITED)}),
+    ('that directory after a path',
+     [(FILE, 'A reader of the test.', 'A reader of the test, its notes in `sgcl/.agent/handoff`.')], {(FILE, CITED)}),
+    ('two packages by their numbers',
+     [(FILE, 'A reader of the test.', 'A reader of the test, held since packages 1576 and 1577.')], {(FILE, CITED)}),
+    ('a package by its number, on the next line',
+     [(FILE, 'A reader of the test.', 'A reader of the test, held since package\n1576.')], {(FILE, CITED)}),
+    ('a citation in the comment of a program',
+     [(ELEMENTS, 'int main() {\n}', 'int main() {\n    // DESIGN 12\n}')], {(ELEMENTS, CITED)}),
+    ('a citation in the README of the root, read by the run of the whole tree',
+     [('README.md', None, '# The tree\n\nOne library (DESIGN 12).\n')], {('README.md', CITED)}),
+    ('a citation in docs/README.md, read by the run of the whole tree',
+     [('docs/README.md', None, '# The pages\n\nOne library (DESIGN 12).\n')], {('docs/README.md', CITED)}),
+    ('a citation in the account of the engine, read by the run of the whole tree',
+     [('docs/garbage_collector/README.md', None, '# The engine\n\nOne cycle (DESIGN 12).\n')],
+     {('docs/garbage_collector/README.md', CITED)}),
     ('a tag without a page',
      [('sgcl/demo/family.h', 'struct reader {', 'struct writer {\n};\nstruct reader {')],
      {('sgcl/demo/family.h', 'family-files'), (FAMILIES, 'family-readme')}),
@@ -1182,6 +1212,11 @@ MISTAKES = [
 
 # Trees the tool passes, each a change of the passing tree: what a page shows through a base of `detail`
 VARIANTS = [
+    ('words that cite nothing: in small letters, a part of a name, a package that is no number',
+     [(FILE, 'A reader of the test.', 'A reader of the test: by design 12 rules, `WEB_DESIGN`, `x.agent/`, a package '
+                                      'manager\'s package of 12 files.')]),
+    ('a citation on the page of how pages are written, which is no page for the library\'s user',
+     [('docs/STYLE.md', None, '# How a page is written\n\nOne form (DESIGN 12).\n')]),
     ('a quoted include of a header the build of the program makes, no file of the tree',
      [(ELEMENTS, 'int main() {\n}', '#include "site_files.h"\nint main() {\n}')]),
     ('the provider through a base of detail',
@@ -1262,6 +1297,7 @@ PROSE_MISTAKES = [
      [(PROSE, 'int main() {\n}', 'int main() {\n    (void)sgcl::demo::flush();\n}')], {(PROSE, 'V1')}),
     ('a table whose header row is not capitalised on a page in prose', [(PROSE, '| Part |', '| part |')],
      {(PROSE, 'table')}),
+    ('a citation on a page in prose', [(PROSE, 'sweeps.', 'sweeps (DESIGN 12).')], {(PROSE, 'private-reference')}),
     ('a fragment on a page in prose',
      [(PROSE, '| The heap | The pages. |\n', f'| The heap | The pages. |\n\n{CPP}\nsgcl::demo::sink s;\ns.flush();\n{END}\n')],
      {(PROSE, 'fragment')}),

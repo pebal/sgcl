@@ -39,8 +39,8 @@ gave the same within 2 per cent). The machine under its desktop load, no other b
 | Go | 4 | 16 / 64 / 256 | 94 100 / 106 000 / 111 100 | 96 600 / 105 300 / 113 000 | 18 / 19 / 23 → 18 / 19 / 23 | 33.7 / 32.3 / 31.5 → 33.0 / 32.6 / 31.5 |
 | Go | 24 | 16 / 64 / 256 | 59 200 / 66 600 / 93 100 | 58 400 / 68 500 / 97 600 | 26 / 28 / 35 → 27 / 28 / 35 | 122.8 / 137.0 / 105.3 → 124.1 / 126.4 / 91.9 |
 
-"Before" is the server before the reactor per descriptor (2026-09-26). "After" is the state of 2026-09-27 (commit
-e269695: the reactor, and every step after it listed below, the io objects as handles included), one run of `run.sh`
+"Before" is the server before the reactor per descriptor (2026-09-26). "After" is the state of 2026-09-27 (the
+reactor, and every step after it listed below, the io objects as handles included), one run of `run.sh`
 with Go in the same run.
 
 What the numbers say. At four workers the server climbs with the connections, as Go's does, level with Go at every
@@ -62,9 +62,8 @@ per layer (21.7 → 10.1 managed objects per request, collector cycles −54 %),
 cleared once taken (a finished frame no longer holds a request or a connection alive: resident size 110 → 42 MB at 24
 workers). What remains between four workers (33 µs) and 24 (about 53) is the cost of 24 workers on a load that four
 serve: wakes 2.7 times as frequent, work stolen across 24 rings, a worker woken with nothing left to take. Every
-policy that woke fewer workers was measured against it and paid in latency or in liveness instead (the notes in
-DESIGN.md list them); the one change kept is a hand-over to the running worker that wakes nobody, since nobody else
-could take it.
+policy that woke fewer workers was measured against it and paid in latency or in liveness instead; the
+one change kept is a hand-over to the running worker that wakes nobody, since nobody else could take it.
 
 ### https (2026-09-27)
 
@@ -214,8 +213,8 @@ and system) per request and its peak resident size:
 
 Managed objects created per request (the collector's cycle log, 4 workers, c = 64): 19 for GET over h2 and h2c, 28 to
 30 for the POST (25 and 34 to 36 before a response went out in one write and the streams' table and fields were taken
-in place), against about 10 and 16 over HTTP/1.1. No system allocation on the path of a request in either protocol
-(the allocation probe of DESIGN 277): only the collector's own, per cycle. HPACK's encoder (a linear search of the
+in place), against about 10 and 16 over HTTP/1.1. No system allocation on the path of a request in either protocol,
+the allocations counted: only the collector's own, per cycle. HPACK's encoder (a linear search of the
 static table and the dynamic one per field) costs 42 to 50 ns a field, 170 ns for a response's four fields: under
 half a per cent of a request.
 

@@ -70,16 +70,16 @@ is found again from the optional after such code, inside such an element or not)
 `std::logic_error`. No destroyed element is read and nothing past the end. Counted as the program's code here also: a
 container of the program's own (its count, its elements and its iteration) and a getter's value destroyed after its
 element is written. A list or a set of the library's whose elements' writing runs the program's code is
-written over its nodes, each held from the start (package 1576): an element that code erases before its turn is not
+written over its nodes, each held from the start: an element that code erases before its turn is not
 written, one it adds is not written, the container is found again where it lies after each element, and the element
 under way gone (erased, its container cleared, or the container destroyed where the writing finds its place again, as a
 vector holding its record does when it grows by copying the records, a record whose move may throw or which has none,
-with elements of the container still to write) ends the writing in `std::logic_error` (DESIGN 1514). One of std's is written from copies, as
+with elements of the container still to write) ends the writing in `std::logic_error`. One of std's is written from copies, as
 [stringify](stringify.md) says. A getter must not destroy the value given to the call, nor erase an element of a
 container of the program's own being written: its iteration is the program's code. Nor is such a container's
 (a sequence's, a set's or a map's) `begin()`
 or `end()` that moves or destroys what the writing stands in (grows the vector it lies in) caught: the writing goes on
-inside the destroyed container, and the behaviour is undefined (DESIGN 1624). Another thread must not change the value
+inside the destroyed container, and the behaviour is undefined. Another thread must not change the value
 while it is written.
 
 ## Parameters

@@ -9,7 +9,7 @@
 ```
 
 The names of languages, regions, scripts, currencies and time zones in a language are optional headers, one a
-locale, for the 564 locales CLDR 46 rates modern or moderate and their variants (DESIGN 493, 494): a program
+locale, for the 564 locales CLDR 46 rates modern or moderate and their variants: a program
 includes the languages it shows and pays for those alone. A header holds its locale's names as constant tables and
 registers them when it is included — an inline variable whose initialization links the table into a lock-free list,
 once a program however many translation units include it; nothing is called and nothing managed is made. A variant

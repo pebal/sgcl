@@ -118,7 +118,7 @@ int main() {
     for (auto wait : {"300ms", "10ms", "5s"}) {
         async::go(fetch(base + wait, results));
     }
-    for (int i : range(3)) {
+    for ([[maybe_unused]] int i : range(3)) {
         size_t served = async::select(
             results.on_receive([](string text) { println(text); }),
             async::timeout(1s, [] { println("timed out"); })).wait();
@@ -252,8 +252,10 @@ int main() {
 - [io](docs/sgcl/io/README.md): streams, files, the file system, child processes
 - [math](docs/sgcl/math/README.md): big integers and decimals, rationals, vectors and matrices, Go's random streams,
   dense linear algebra, special functions and distributions, statistical tests, optimization, quadrature and ODEs
-- [net](docs/sgcl/net/README.md): TCP, UDP, DNS, TLS 1.3, HTTP/1.1 and HTTP/2, WebSocket, ACME, SSH, SFTP, SMTP, IMAP and more
+- [net](docs/sgcl/net/README.md): TCP, UDP, DNS, TLS 1.3 and 1.2, HTTP/1.1 and HTTP/2, WebSocket, ACME, SSH, SFTP, SMTP, IMAP and more
 - [office](docs/sgcl/office/README.md): XLSX and ODS workbooks read and written, with a password too, Avro container files, Apache Arrow IPC
+- [sim](docs/sgcl/sim/README.md): a program's async code run in a world of one seed (the order of the tasks, time, network, disk),
+  a test build only
 - [slog](docs/sgcl/slog/README.md): structured logging as Go's `log/slog`
 - [time](docs/sgcl/time/README.md): dates, time zones, instants and their formats
 - [txt](docs/sgcl/txt/README.md): Unicode text: graphemes, normalization, case, collation, bidi, `format`
@@ -266,12 +268,33 @@ collector](docs/garbage_collector/README.md): how it works, its benchmarks and i
 
 ## Dependencies and usage
 
-C++20 and nothing else. Add the tree with CMake, link the library `sgcl` and include a module's header
-(`sgcl/net/http.h`) or `sgcl/sgcl.h`:
+C++20 and nothing else; CMake 3.18 or newer builds it. Put the tree in your project (here as the directory `sgcl`), link
+the library `sgcl` and include a module's header (`sgcl/net/http.h`) or `sgcl/sgcl.h`:
 
 ```cmake
+cmake_minimum_required(VERSION 3.18)
+project(app LANGUAGES CXX)
 add_subdirectory(sgcl)
+add_executable(app main.cpp)
 target_link_libraries(app PRIVATE sgcl)
+```
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+An installed library (`cmake --install build --prefix <dir>`) is taken with `find_package(SGCL REQUIRED)` and
+`target_link_libraries(app PRIVATE SGCL::sgcl)`, `<dir>` in `CMAKE_PREFIX_PATH`.
+
+Without a build type CMake optimizes nothing, neither the library nor the program. The library's tests and benchmarks
+are not a part of such a build. `SGCL_BUILD_TESTS` is on by default only where the tree is configured by itself, and the
+tests then need googletest in `external/` (`git submodule update --init`). `SGCL_BUILD_BENCHMARKS` is off everywhere; in
+the library's own tree this builds them:
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON
+cmake --build build-release --parallel
 ```
 
 `sgcl` is a static library by default, a shared one with the option `SGCL_SHARED`. Linking it adds the include
@@ -281,7 +304,7 @@ Apple's systems, the frameworks the library calls (Security, CoreFoundation, Ima
 CoreServices, Foundation); in a Release build it hides the program's symbols and drops the library's functions the
 program never calls ([config](docs/sgcl/core/config.md#building-and-linking)). The settings of the library
 (`SGCL_GENERATIONAL`, `SGCL_LOG_PRINT_LEVEL`, …) are given to its build, not to the program alone
-([config](docs/sgcl/core/config.md#setting-a-macro)). The tests need googletest in `external/`.
+([config](docs/sgcl/core/config.md#setting-a-macro)).
 
 ## Compilers and platforms
 

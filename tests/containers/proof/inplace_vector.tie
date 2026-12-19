@@ -35,8 +35,8 @@ SELF(const SELF &) = default | body a3f710e2c703 | contract 7265329b0394 | page 
 SELF(const SELF &) | body cee58e9f221b | contract 7265329b0394 | page inplace_vector.md a814d29ac602
 SELF(SELF &&) = default | body 6f89eac9d512 | contract f57d384d2a02 | page inplace_vector.md a814d29ac602
 SELF(SELF &&) | body 789b5bd9a6ae | contract f57d384d2a02 | page inplace_vector.md a814d29ac602
-~SELF() = default | body 0eaaa4beae99 | contract f58f171ade89 | page README.md ae46d357e034
-~SELF() | body 67524c8a4f63 | contract f58f171ade89 | page README.md ae46d357e034
+~SELF() = default | body 0eaaa4beae99 | contract f58f171ade89 | page README.md e325b260d5ae
+~SELF() | body 67524c8a4f63 | contract f58f171ade89 | page README.md e325b260d5ae
 operator=(const SELF &) = default | body baa217ca7360 | contract 7bd86e4a3d03 | page operator_assign.md 3ac38726208b
 operator=(const SELF &) | body 5c66674a29b7 | contract 7bd86e4a3d03 | page operator_assign.md 3ac38726208b
 operator=(SELF &&) = default | body e078ba16155f | contract 383be1f088a4 | page operator_assign.md 3ac38726208b
@@ -128,8 +128,8 @@ uses ContiguousIterator | text 71487ecd1610
 uses CompatibleRange | text 53ddc129a918
 uses throw_inplace_at | text 5bbb71b5659a
 uses throw_inplace_full | text 1840aba37ee9
-uses fill_bytes | text d15a4ae9c7a2
 uses InplaceSize | text 94cda4221681
+uses fill_bytes | text d15a4ae9c7a2
 uses inplace_remove_value | text 6b31b886e9a2
 uses InplaceKind | text 64b00aea04bc
 uses MayContainTracked | text 1ae2736f7bdd

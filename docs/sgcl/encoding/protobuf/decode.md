@@ -105,7 +105,7 @@ object a pointer leads to where no hold is taken (above), the message a merge (3
 never holds, and a message held by value in a container's element or in an optional, whose place is found again only
 after code the reader counts. This stands while core gives no answer on a type's special members; with one (whether
 they are the compiler's own), the reader would take the hold for a type whose members are the program's and find such a
-place again after them (DESIGN 1609).
+place again after them.
 
 ## Complexity
 

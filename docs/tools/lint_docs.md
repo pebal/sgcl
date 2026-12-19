@@ -36,6 +36,7 @@ hand (DESIGN 793, 796).
 | `families-line` | A class whose header gives it a `using families =` line without one in its names block; a tag of the header's `sgcl::families<…>` missing from the page's line, or a tag on the page's line the header's does not list (a line written through a detail alias: the line's presence alone) |
 | `value-page` | An interface value's page without the line of box, its families line, `## Rules` naming `logic_error` and the lvalue that does not bind, or `## How it works` |
 | `removed-form` | Anywhere on a page, in prose or a program: a provider as a parameter (`mixin::x<D>&`, `<Derived>&`), `req::declares<` of a provider, `detail::Declares`, `mixin::mixin<`, a `req::<name>` that is no concept of the headers, a provider spelled with no header |
+| `private-reference` | Anywhere on a page, in prose, a block or over a line break: a citation its reader cannot open, since the public tree does not hold it: the record of decisions (`DESIGN 12`, `DESIGN.md`), the rule files (`RULES 3.1`, `MIXINS.md`), their directory `.agent/`, a package by its number (`package 1576`). The sentence gives the fact itself |
 
 The pages of `docs/tools` follow their own section of STYLE: of the rules above only `file-name`, `html`, `link`,
 `link-text` and `table` hold for them, and `tool-page` in place of the others — no breadcrumb, one title, a `sh`
@@ -45,7 +46,7 @@ cover; the README with the table `Tool | What it checks` linking every page.
 A page of `docs/` outside `docs/sgcl` and `docs/tools` — the account of the engine in `docs/garbage_collector`,
 `docs/README.md`, and the root's `README.md` too — is a page in prose, decided by its path, with no list of pages
 (DESIGN 1084): neither a reference page nor a tool's. Of the rules above `file-name`, `html`, `link`, `link-text`,
-`table`, `fragment`, `detail`, `include`, `V1` and `V2` hold for it (its programs follow section 2 of STYLE as every
+`table`, `fragment`, `detail`, `include`, `V1`, `V2` and `private-reference` hold for it (its programs follow section 2 of STYLE as every
 page's do), and `prose-page` in place of the others — no breadcrumb, one `# ` title, none of the sections of a
 reference page (`## Parameters`, `## Return value`, `## Member functions`, …); the sections of a class's page are
 never asked of it, so its own sections (`## How it works`, `## Memory`) stand as the page needs them. A page named
@@ -58,7 +59,7 @@ class's page (`overview.md` gave 12 findings, `how-it-works.md` 21; both give no
 python3 -I tools/lint_docs.py                          # every page of docs/sgcl and docs/tools
 python3 -I tools/lint_docs.py docs/sgcl/io/family      # the pages under a directory, or pages by name
 python3 -I tools/lint_docs.py --changed                # the pages that differ from git HEAD
-python3 -I tools/lint_docs.py docs/garbage_collector   # pages in prose, read only when named
+python3 -I tools/lint_docs.py docs/garbage_collector   # pages in prose, read by every rule only when named
 python3 -I tools/lint_docs.py --root TREE docs/sgcl    # the pages and headers of another tree
 python3 -I tools/lint_docs.py --update-baseline        # freeze today's V1 and V2 findings (the whole tree)
 ```
@@ -73,8 +74,9 @@ docs/sgcl/demo/file/README.md:3: from-missing: the class derives demo::mixin::re
 1 pages, 2 findings
 ```
 
-A run without an argument and `--changed` read the pages of `docs/sgcl` and `docs/tools` alone; a page in prose is
-read when it, or its directory, is named. A whole run, 9548 pages, took about 10 s of CPU time, of which the headers take 3.4 s (2.8 s before `V1` and `V2`
+A run without an argument and `--changed` read the pages of `docs/sgcl` and `docs/tools`, and for `private-reference`
+alone the root's `README.md`, `docs/README.md` and `docs/garbage_collector`, which the count of pages leaves out; every
+other rule reads a page in prose when it, or its directory, is named. A whole run, 9548 pages, took about 10 s of CPU time, of which the headers take 3.4 s (2.8 s before `V1` and `V2`
 read the declarations of the functions), on an Apple M2 Ultra under a load average of 40 shared with other builds;
 a directory takes the headers' time and its own, 4 s for io's 579 pages. On 2026-11-07 a whole run read 9616 pages
 in 9.9 s (9.2 s of CPU) under a load average of 7–10, 0 findings.
@@ -121,7 +123,12 @@ dropped result compiles without a warning. The review checks the pages that clos
 from elsewhere. Lifting the limit would take the compiler's view of each program (a build of the headers that marks
 `expected` `[[nodiscard]]`, which gives a warning at every dropped result), which the tool does not call.
 
-A run without an argument and `--changed` do not read the pages in prose: a change of one names it. Of those of
+`private-reference` knows a citation by the words above: a decision told by a bare number, or words that speak to the
+authors alone ("the last review", "a later package"), stays the reviewer's. `docs/STYLE.md` and the pages of
+`docs/tools`, written for who works on the library, cite what they need and are not read for it.
+
+A run without an argument and `--changed` read the pages in prose for `private-reference` alone: a change of one names
+it. Of those of
 `docs/garbage_collector`, `overview.md` and `how-it-works.md` give no finding; on 2026-11-07 `README.md` gave 3,
 `alternatives.md` 1 and `diagnostics.md` 10 (backticks in a link's text, a header row not capitalised, a fragment),
 left to the package that next changes them.
@@ -133,23 +140,25 @@ core and of a module `demo` (a plain tag and a kinded one, a provider with a met
 class that derives the provider and one that declares its families through a detail alias) and a passing page of
 every kind — and runs the tool over it with `--root`: 0 findings, and so in three variants of it, the provider
 derived through a base of `detail`, through an alias of `detail`, and core's provider through a base of
-`sgcl::detail`. Then it makes each of 72 mistakes in a copy of the tree, one at a time, and the tool must report
+`sgcl::detail`. Then it makes each of 85 mistakes in a copy of the tree, one at a time, and the tool must report
 exactly the pages and the rules the mistake names — among them a quoted include of a header of the tree in a names
 block and in a program, the cast of a call, of a `[[nodiscard]]` call without its mark, of a parenthesised call,
 expression or `close()`, the mark on a call that is not `[[nodiscard]]`, and a `close()` dropped for a receiver
-declared by its type, by a function of the module, through a pointer and after `else`, an `async_close()` dropped; a
-tree without `sgcl/` must end with status 2. Six more variants pass: a quoted include of a header the program's
+declared by its type, by a function of the module, through a pointer and after `else`, an `async_close()` dropped, and
+the citations of `private-reference`, each form, in a reference page and in the three places of prose a whole run
+reads; a tree without `sgcl/` must end with status 2. Eight more variants pass: a quoted include of a header the program's
 build makes, the marked cast, a variable cast also in parentheses and `typeid(void)`, a cast inside a string and a
-comment, closes that are checked or return nothing or belong to a type the program defines, and a tree whose
-baseline lists the page; `--update-baseline` is run on a tree and its rows compared. A page in prose,
+comment, closes that are checked or return nothing or belong to a type the program defines, a tree whose
+baseline lists the page, the same words where they cite nothing (in small letters, inside a name), and a citation in
+`docs/STYLE.md`; `--update-baseline` is run on a tree and its rows compared. A page in prose,
 `docs/garbage_collector/engine.md` with sections of its own and a program, given by name, gives no finding, nor does
-the run of the whole tree beside it; six mistakes in copies of it must each give its rule: a breadcrumb, a section
+the run of the whole tree beside it; seven mistakes in copies of it must each give its rule: a breadcrumb, a section
 of a reference page and a second title (`prose-page`), a `(void)` cast (`V1`), a table whose header row is not
-capitalised (`table`), a fragment (`fragment`). `--tool PATH` runs another version of the tool on the same trees:
+capitalised (`table`), a citation (`private-reference`), a fragment (`fragment`). `--tool PATH` runs another version of the tool on the same trees:
 the version of 19ba6883d fails every case, since it has none of the rules of the families, and that of bb3d2ac71 the
 three it did not decide — a group of core's provider that a core class with a base of `sgcl::detail` does not
 derive, a provider page without `## Rules`, a page's line with a tag the header does not list; that of c720ca38c,
-which read a page in prose as a class's page, fails the page in prose and its six mistakes.
+which read a page in prose as a class's page, fails the page in prose and its mistakes.
 
 ```sh
 python3 -I tests/tools/lint_docs_test.py

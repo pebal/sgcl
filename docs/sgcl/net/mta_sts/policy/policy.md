@@ -11,7 +11,7 @@ policy(std::nullptr_t) = delete;           // (4)
 ```
 
 1. A policy of mode `none`, no pattern, no lifetime.
-2. The policy a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown (DESIGN 234). The text is
+2. The policy a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown. The text is
    given as a [string_view](../../../core/aliases.md), which every text converts to: a string or a piece of one, a
    `std::string`, a `char*` or a `const char*` up to its NUL.
 3. The same of a literal or an array of `char`: its characters up to its first NUL or its end, whichever comes first, so

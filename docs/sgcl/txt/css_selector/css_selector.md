@@ -10,7 +10,7 @@ explicit css_selector(const string& text);    // (2)
 1. An empty selector, which holds none: `!s`. `operator bool` and `==` work on it, and every other operation throws
    `std::logic_error` at the call; it is given a selector by an assignment.
 2. Reads a selector the program itself writes, as [parse](parse.md) reads it; a malformed one throws, with `parse`'s
-   message (DESIGN 234). A selector from outside the program is parsed, and its error is a value.
+   message. A selector from outside the program is parsed, and its error is a value.
 
 ## Parameters
 

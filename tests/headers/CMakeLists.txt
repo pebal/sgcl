@@ -22,8 +22,8 @@ if(Python3_Interpreter_FOUND)
         set(SGCL_HEADER_BUDGET_CXX /usr/bin/c++)
     endif()
     add_test(NAME header_budget
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/header_budget.py
-            --root ${CMAKE_SOURCE_DIR} --cxx ${SGCL_HEADER_BUDGET_CXX} -j 3)
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/header_budget.py
+            --root ${PROJECT_SOURCE_DIR} --cxx ${SGCL_HEADER_BUDGET_CXX} -j 3)
     set_tests_properties(header_budget PROPERTIES LABELS headers TIMEOUT 2400)
     # The includes of sgcl/ and src/ (tools/include_cleaner.py, DESIGN 1020,
     # 1097): every header analysed alone and every unit of src/ by
@@ -35,12 +35,12 @@ if(Python3_Interpreter_FOUND)
     # 454 s at -j 6 beside a load of 13-17, 2655 s of CPU, about 900 s at -j 3.
     # Skipped (77) without Homebrew's LLVM. Run alone: ctest -R include_cleaner
     add_test(NAME include_cleaner
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/include_cleaner.py --check
-            --root ${CMAKE_SOURCE_DIR} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}" -j 3)
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/include_cleaner.py --check
+            --root ${PROJECT_SOURCE_DIR} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}" -j 3)
     set_tests_properties(include_cleaner PROPERTIES LABELS headers TIMEOUT 2400 SKIP_RETURN_CODE 77)
     # The library's reads of the machine's clock and entropy, each routed to a
     # simulation's run or allowed with its reason (DESIGN 609)
-    add_test(NAME lint_sim COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/lint_sim.py --root ${CMAKE_SOURCE_DIR})
+    add_test(NAME lint_sim COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/lint_sim.py --root ${PROJECT_SOURCE_DIR})
     set_tests_properties(lint_sim PROPERTIES LABELS headers TIMEOUT 120)
 endif()
 
@@ -57,13 +57,31 @@ endif()
 # configures the program with it too, and its CMAKE_CXX_FLAGS, so both
 # compile against one standard library
 add_test(NAME install_check
-    COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_check
-        -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DCXX=${CMAKE_CXX_COMPILER} -DCONFIG=$<CONFIG>
+    COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${PROJECT_BINARY_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_check
+        -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DCXX=${CMAKE_CXX_COMPILER} -DCONFIG=$<CONFIG>
         -DTABLES_ARCHIVE=$<TARGET_EXISTS:sgcl_tables>
         "-DSANITIZER=${SGCL_SANITIZER}" "-DTOOLCHAIN=${CMAKE_TOOLCHAIN_FILE}" "-DCXX_FLAGS=${CMAKE_CXX_FLAGS}"
         "-DLINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
 set_tests_properties(install_check PROPERTIES LABELS headers TIMEOUT 900)
+
+# The library as a part of another project: a project of its own outside the
+# tree takes it by add_subdirectory, as README.md says, configured with its
+# defaults, with the simulation's variant and shared (subproject_check.cmake).
+# It builds the library twice, unoptimized: a static library is all its
+# objects, whatever its program links, and the build's own library cannot
+# stand in for it, since what is tested is the build another project makes.
+# That build takes nothing from this one but the compiler, so one
+# configuration registers it, the plain Release one.
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT SGCL_SANITIZER AND NOT SGCL_OVERFLOW_CHECKS AND NOT SGCL_SHARED)
+    add_test(NAME subproject_check
+        COMMAND ${CMAKE_COMMAND} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/subproject_check
+            -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DCXX=${CMAKE_CXX_COMPILER}
+            "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            "-DTOOLCHAIN=${CMAKE_TOOLCHAIN_FILE}" "-DCXX_FLAGS=${CMAKE_CXX_FLAGS}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/subproject_check.cmake)
+    set_tests_properties(subproject_check PROPERTIES LABELS headers TIMEOUT 2400 PROCESSORS 8)
+endif()
 
 # The shared library's exports (tools/shared_exports.py, DESIGN 574): every
 # non-template function a header under sgcl/ declares and the library
@@ -77,10 +95,10 @@ set_tests_properties(install_check PROPERTIES LABELS headers TIMEOUT 900)
 # (--program-objects, the list tests/CMakeLists.txt generates, DESIGN 1105)
 if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND DEFINED SGCL_ENGINE_SHARED_LIBRARY)
     add_test(NAME shared_exports
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/shared_exports.py
-            --root ${CMAKE_SOURCE_DIR} --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}"
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/shared_exports.py
+            --root ${PROJECT_SOURCE_DIR} --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}"
             --objects "$<TARGET_OBJECTS:${SGCL_ENGINE_SHARED_LIBRARY}>"
-            --program-objects ${CMAKE_BINARY_DIR}/tests/shared_exports_programs.txt
+            --program-objects ${PROJECT_BINARY_DIR}/tests/shared_exports_programs.txt
         COMMAND_EXPAND_LISTS)
     set_tests_properties(shared_exports PROPERTIES LABELS headers TIMEOUT 900)
 endif()

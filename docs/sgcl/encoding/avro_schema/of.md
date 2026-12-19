@@ -20,10 +20,7 @@ and a value a view gives a value form with a getter has the type its getter give
 `string`, as an `optional`'s inner type and under an `array`'s items too). A record whose view has no named entries
 is its form's type at its place, at the top too, where `name` then names nothing (the schema of a form giving a text
 is `"string"`). A form with a setter alone leaves the type its own. The getters run on values made by default. A
-value form counts as a level of the 64 below. Before package 1565's round 4 every enum without names was an `int`:
-data written so for an unsigned 32-bit or a 64-bit enum (its values within an `int`'s range, the others refused)
-reads back under the new schema, the same varint, also through the resolution of `int` to `long` with the old
-schema as the writer's.
+value form counts as a level of the 64 below.
 
 ## Parameters
 

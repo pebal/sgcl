@@ -13,7 +13,7 @@ namespace sgcl::io {
 Returns the directory the platform names for what a program keeps between its runs that is not worth a backup (logs, the history of a shell, the state of a window), Python's platformdirs `user_state_dir`: `~/Library/Application Support` on macOS; elsewhere `$XDG_STATE_HOME` when it holds an absolute path, else `~/.local/state`. The directory is named, not made: it may not exist yet.
 
 In a [simulated run](../sim/README.md), on its thread, the home is the machine's, as
-[home_dir](home_dir.md) answers it there, on every platform (DESIGN 1585), and the environment the machine's.
+[home_dir](home_dir.md) answers it there, on every platform, and the environment the machine's.
 
 ## Parameters
 

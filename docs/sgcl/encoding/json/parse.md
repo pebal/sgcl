@@ -92,7 +92,7 @@ where the result depends on the depth of the value.
 What a type's own `from_text` or `from_json` returns is assigned by core into the value's place straight after it, with
 no test between them: a function that empties, moves or frees what holds that place (the optional the value lies in, a
 vector's element above it, through state the program keeps) has its result assigned to a place that is gone. It is a
-limit of core's, which core's change lifts (DESIGN 1511); until then a `from_text` or a `from_json` must not do it.
+limit of core, which makes the call and the assignment in one step: a `from_text` or a `from_json` must not do it.
 
 The program's code the reading runs (a setter, a value form, a field's `from_text` or `from_json`, a key's `from_text`,
 the `describe()` of a type described object by object, a container of the program's own, a map of keys that run the
@@ -113,7 +113,7 @@ holder. Not counted as the program's code: the constructors, the destructors and
 optional's and the variant's own making of a value, which the reading runs where it makes a value, and a comparison or a
 hash of the program's that core runs while it puts an element into a set, inside one call of core's with no call of the
 reading's between it and core's write into the set; one of them that empties a holder being read is not seen, a limit
-that holds until core's value operations let the reading see it (DESIGN 1510), and until then such code must not do it.
+that holds until core's value operations let the reading see it, and until then such code must not do it.
 Asking the way again walks it from the nearest object the reading holds above the value (one behind a pointer, an
 element made apart), a step for each level between, never more than the depth reached (from text at most `max_depth`),
 and only after a call of the program's code; a level whose code did not run compares a count and walks nothing.

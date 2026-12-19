@@ -45,7 +45,7 @@ family. A member derives it for the shared code and keeps the line that declares
 ## Value
 
 None. The family is static: its operations are called per key, and nothing keeps a map of an erased type past
-the call (DESIGN 786).
+the call.
 
 ## The form of a function
 

@@ -46,7 +46,7 @@ paths here because the iterator is random access, not because of this family.
 ## Value
 
 None. The family is static: its operations are called per element, and nothing keeps a range of an erased type
-past the call (DESIGN 786); what keeps contiguous elements past the call is a `slice` of them with its owner.
+past the call; what keeps contiguous elements past the call is a `slice` of them with its owner.
 
 ## The form of a function
 

@@ -22,7 +22,7 @@ where the stack runs low under them ([How it works](README.md#how-it-works)). A 
 the order of their keys' texts, put in it after the map's walk. A set, a list and a map of the library's node
 containers (a list, the sorted, hashed and ordered sets and maps and their multi forms, a class of the program's
 derived from one) whose elements' or entries' writing may run the program's code (a getter, a value form, a type's
-`to_text`) are walked by the held nodes of their elements, never by their own iteration (DESIGN 1558; package 1576): an
+`to_text`) are walked by the held nodes of their elements, never by their own iteration: an
 element erased before the walk reaches it is passed over, one added is not written, and an element erased while it is
 written, its last getter's code included, or the container moved by a copy (a vector it lies in grown by copying its
 items) while it is written, its last element's code included, ends the call in `std::logic_error`, nothing read from the erased element ([How it works](README.md#how-it-works)). A map of std's
@@ -40,7 +40,7 @@ sequence type of the program's own that core reads through its iteration (one wi
 iterator empties what holds them ([How it works](README.md#how-it-works)). So is a container of the program's own
 (a sequence, a set or a map)
 whose `begin()` or `end()` moves or destroys what the writing stands in (grows the vector it lies in): the writing
-goes on inside the destroyed container, and the behaviour is undefined (DESIGN 1624).
+goes on inside the destroyed container, and the behaviour is undefined.
 
 1. By the default views of the types.
 2. Through a [view](../../core/mapper_view/README.md) of `T`, every `T` the message reaches: the view's readable

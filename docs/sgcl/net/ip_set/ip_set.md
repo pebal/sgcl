@@ -14,7 +14,7 @@ ip_set(std::nullptr_t) = delete;                        // (6)
 
 1. The empty set.
 - (2–3) The addresses of the networks, as [add](add.md) adds them one after another; an empty network adds none.
-4. The set a literal spells, as [parse](parse.md) reads it (DESIGN 234): text the program itself wrote; input is
+4. The set a literal spells, as [parse](parse.md) reads it: text the program itself wrote; input is
    parsed. The text is given as a [string_view](../../core/aliases.md), which every text converts to: a string or a
    piece of one, a `std::string`, a `char*` or a `const char*` up to its NUL.
 5. The same of a literal or an array of `char`: its characters up to its first NUL or its end, whichever comes first, so

@@ -13,6 +13,7 @@
 # over the requests served (the load generator's own time not counted).
 #
 #   benchmarks/net/http_load/run.sh [build-dir=build-release]
+#   (the build directory configured with -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON)
 #   SERVERS="sgcl go" WORKERS="4 24" CONNS="16 64 256" DURATION=10s
 #   SCHEME=https: both servers over TLS 1.3 with the test certificate of the tree
 #   (tests/net/tls_testdata, ECDSA P-256), the generator's connections TLS ones

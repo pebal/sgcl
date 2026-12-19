@@ -36,6 +36,15 @@ The types come from the modules' tables, tools/move_bodies.d/<module>.py
   LAYOUT_STRUCTS  (header, the type spelled in namespace sgcl): sizeof,
                   alignof and the offsets of its fields at the end of the
                   header (a detail struct whose fields the inline code reads)
+  LAYOUT_LIBCPP   the names of the three lists above whose layout holds a std
+                  type by value that the standard libraries lay out otherwise
+                  (a std::variant): the numbers are libc++'s, under which they
+                  are measured, so their asserts stand under _LIBCPP_VERSION.
+                  Under libstdc++ or MSVC's library nothing asserts them: a
+                  program there is held to the library's layout by being
+                  built against the same standard library, as any C++ library
+                  asks. A type missing from this list fails the check of the
+                  headers with GCC (tools/gcc_check.py)
 The probe includes each module's umbrella header (sgcl/<module>.h) and every
 header the tables name. Fields that are references, bit-fields or platform
 types (a mutex) are not asserted; a type holding a platform type asserts
@@ -59,7 +68,7 @@ def load_tables(root, only=()):
             continue
         tables = {}
         exec(compile(open(os.path.join(here, f)).read(), os.path.join(here, f), "exec"), tables)
-        mod = {k: list(tables.get(k, ())) for k in ("LAYOUT_STATES", "LAYOUT_HANDLES", "LAYOUT_STRUCTS")}
+        mod = {k: list(tables.get(k, ())) for k in ("LAYOUT_STATES", "LAYOUT_HANDLES", "LAYOUT_STRUCTS", "LAYOUT_LIBCPP")}
         if any(mod.values()):
             out[f[:-3]] = mod
     return out
@@ -129,6 +138,13 @@ def asserts(t, a, b, name, inside):
             out.append(f"static_assert(offsetof({t}, {field_name(ta)}) == {value(oa, ob)});")
     return out
 
+def of_libcpp(lines):
+    """the lines of a type in LAYOUT_LIBCPP"""
+    return ["#if defined(_LIBCPP_VERSION)   // holds a std type: libc++'s numbers", *lines, "#endif"]
+
+def indented(lines, ind):
+    return "".join(("" if l.startswith("#") else ind) + l + "\n" for l in lines)
+
 def layout_key(layouts, inst):
     """the dump's record of a type spelled in namespace sgcl"""
     want = ("sgcl::" + inst).replace(" ", "")
@@ -158,20 +174,25 @@ def main():
     handles = [h for t in tables.values() for h in t["LAYOUT_HANDLES"]]
     structs = [s for t in tables.values() for s in t["LAYOUT_STRUCTS"]]
     modules = list(tables)
+    libcpp = {n for t in tables.values() for n in t["LAYOUT_LIBCPP"]}
+    unknown = libcpp - {s[2] for s in states} - {h[1] for h in handles + structs}
+    if unknown:
+        sys.exit("LAYOUT_LIBCPP names no type of the lists: " + ", ".join(sorted(unknown)))
     arm = dump(cxx, root, "arm64", modules, states, handles + structs)
     x86 = dump(cxx, root, "x86_64", modules, states, handles + structs)
     edits = {}
     for header, dumped, name in states:
         if dumped not in arm or dumped not in x86:
             sys.exit("no layout for " + dumped)
-        edits.setdefault(header, []).append(("class", name, asserts(name, arm[dumped], x86[dumped], name, True)))
+        lines = asserts(name, arm[dumped], x86[dumped], name, True)
+        edits.setdefault(header, []).append(("class", name, of_libcpp(lines) if name in libcpp else lines))
     for kind, items in (("handle", handles), ("struct", structs)):
         for header, inst, *tag in items:
             key = layout_key(arm, inst)
             if key is None or key not in x86:
                 sys.exit("no layout for " + inst)
             lines = asserts("sgcl::" + inst, arm[key], x86[key], inst, kind == "struct" or tag == ["fields"])
-            edits.setdefault(header, []).append((kind, inst, lines))
+            edits.setdefault(header, []).append((kind, inst, of_libcpp(lines) if inst in libcpp else lines))
     stale = []
     for header, items in edits.items():
         path = os.path.join(root, header)
@@ -189,13 +210,13 @@ def main():
             ind = " " * (len(m.group(1).split("\n")[-1]) + 4)
             text = (ind + BEGIN + "\n#if defined(SGCL_ABI_LAYOUT)\n" + ind + "static void _abi_layout() noexcept {\n#pragma GCC diagnostic push\n"
                     "#pragma GCC diagnostic ignored \"-Winvalid-offsetof\"\n"
-                    + "".join(ind + "    " + l + "\n" for l in lines)
+                    + indented(lines, ind + "    ")
                     + "#pragma GCC diagnostic pop\n" + ind + "}\n#endif\n" + ind + END + "\n")
             old = CLASS_BLOCK.match(new, start)
             new = new[:start] + text + (new[old.end():] if old else new[start:])
         tail = [l for kind, _, lines in items if kind in ("handle", "struct") for l in lines]
         if tail:
-            body = "namespace sgcl::inline v1::detail {\n" + "".join("    " + l + "\n" for l in tail) + "}\n"
+            body = "namespace sgcl::inline v1::detail {\n" + indented(tail, "    ") + "}\n"
             if any("offsetof(" in l for l in tail):
                 body = ("#include <cstddef>\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Winvalid-offsetof\"\n" + body
                         + "#pragma GCC diagnostic pop\n")

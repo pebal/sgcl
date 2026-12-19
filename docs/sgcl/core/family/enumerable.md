@@ -47,7 +47,7 @@ derives the provider for the shared code and keeps the line that declares the fa
 ## Value
 
 None. The family is static: its operations are called per element, where an indirect call would cost more than
-the work, and nothing keeps a range of an erased type past the call (DESIGN 786).
+the work, and nothing keeps a range of an erased type past the call.
 
 ## The form of a function
 

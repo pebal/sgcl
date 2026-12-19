@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>   // IWYU pragma: keep (NAME_MAX: <limits.h> declares it on Linux and under GCC, <sys/syslimits.h> here)
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>

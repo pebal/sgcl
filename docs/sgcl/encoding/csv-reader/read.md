@@ -30,7 +30,7 @@ fields are set from the text of the record, and the columns of the fields are fo
   `unsupported_value`; the error has the place of the field and the path of its name, `/age`.
 - What a type's own `from_text` returns is assigned into the field straight after it, with no test between them: a
   `from_text` that empties, moves or frees what holds the field's value (the optional it lies in, through state the
-  program keeps) has its result assigned to a place that is gone, so it must not do it (DESIGN 1511).
+  program keeps) has its result assigned to a place that is gone, so it must not do it.
 
 1. Reads on the thread that calls it.
 2. The same in a task; on a thread, `r.async_read<T>().wait()`. The task holds the reader's state, not the handle.

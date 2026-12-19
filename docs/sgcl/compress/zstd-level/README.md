@@ -46,7 +46,7 @@ level -N at 1 + (N - 1) / 2 bytes: -1 and -2 at 1, so they write the same frame,
 at 65536, about two probes a block of 128 KB, so that its output is nearly its input. A level that starts above 1
 (-3 and below) can miss a copy of data that does not compress: a copy whose run of misses begins fewer bytes after
 its source's run than the start is not found while neither run meets a match. Over 60 inputs of noise of 1 KB to
-300 KB stored twice (the package's measuring run of DESIGN 1173, round 3) -8 missed 6 copies and -64 10, where
+300 KB stored twice, -8 missed 6 copies and -64 10, where
 libzstd missed 12 and 20; levels 1 to 4, -1 and -2 missed none of 300. The negative levels also leave the literals
 raw. The table is 2^hashLog positions of 4 bytes: 32 KB at level 1 and below, 256 KB at 2.
 

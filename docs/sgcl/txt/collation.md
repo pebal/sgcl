@@ -12,7 +12,7 @@
 #include <sgcl/txt/collation/all.h>         // all six
 ```
 
-The orders of Chinese, Japanese and Korean are optional headers (DESIGN 538): a [collator](collator/README.md) of
+The orders of Chinese, Japanese and Korean are optional headers: a [collator](collator/README.md) of
 `zh`, `ja` or `ko` sorts by them once their header is included, and by the root order where it is not. Chinese
 moves every ideograph — its pinyin order holds 45357 of them, its stroke order 98723 — so each order is a header
 of its own and a program pays for the one it sorts by. A header holds its order as constant tables and registers it

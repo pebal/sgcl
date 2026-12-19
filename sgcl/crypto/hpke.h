@@ -533,8 +533,10 @@ namespace sgcl::inline v1::crypto::detail {
 namespace sgcl::inline v1::detail {
     static_assert(sizeof(sgcl::crypto::hpke::suite) == 4);
     static_assert(alignof(sgcl::crypto::hpke::suite) == 2);
+#if defined(_LIBCPP_VERSION)   // holds a std type: libc++'s numbers
     static_assert(sizeof(sgcl::crypto::hpke::public_key) == 144);
     static_assert(alignof(sgcl::crypto::hpke::public_key) == 4);
+#endif
     static_assert(sizeof(sgcl::crypto::hpke::private_key) == 224);
     static_assert(alignof(sgcl::crypto::hpke::private_key) == 8);
     static_assert(sizeof(sgcl::crypto::hpke::options) == 176);

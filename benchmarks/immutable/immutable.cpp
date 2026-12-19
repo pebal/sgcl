@@ -53,8 +53,8 @@
 //                                     erased through it (edit) and one
 //                                     version a change (edit_each)
 //
-// The immer variants need immer's headers: cmake -DSGCL_IMMER_INCLUDE=<dir>
-// (the checkout's root); without it the binary has the sgcl variant only.
+// The immer variants need immer's headers: cmake -DSGCL_BUILD_BENCHMARKS=ON
+// -DSGCL_IMMER_INCLUDE=<dir> (the checkout's root); without it the binary has the sgcl variant only.
 #include <sgcl/core.h>
 #include <sgcl/immutable.h>
 #include <benchmarks/common.h>

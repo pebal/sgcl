@@ -16,9 +16,11 @@
 # line of the program; until then the bytes are written as a list of
 # numbers, which every compiler takes. A file's bytes end with a 0 that
 # its size leaves out.
-set(SGCL_EMBED_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
-
 function(sgcl_embed_files TARGET)
+    # this file, the command's script: a variable set beside the function
+    # would not be seen by a call from another project's directory, which a
+    # variable of the library's directory does not reach
+    set(SGCL_EMBED_SCRIPT "${CMAKE_CURRENT_FUNCTION_LIST_FILE}")
     cmake_parse_arguments(E "" "NAME;DIRECTORY" "" ${ARGN})
     if(NOT E_NAME OR NOT E_DIRECTORY)
         message(FATAL_ERROR "sgcl_embed_files: NAME and DIRECTORY are required")

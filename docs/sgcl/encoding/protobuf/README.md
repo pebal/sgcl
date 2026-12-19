@@ -133,8 +133,8 @@ a tuple, a json value or any other type the reader does not look into. A call wh
 nothing a pointer leads to, as nothing the reader counts as the program's code runs in it while the walk fills the
 object (what that leaves out: the limit on [decode's page](decode.md#return-value)): the call's type is looked at
 when the call meets its first pointer, at most once a call, and past 16 of its message types or 64 entries waiting to
-be looked at it counts as the program's code and the holds are taken; a call that meets no pointer does not look
-(DESIGN 1609). No place inside a `vector`'s, a `deque`'s or a fixed
+be looked at it counts as the program's code and the holds are taken; a call that meets no pointer does not look.
+No place inside a `vector`'s, a `deque`'s or a fixed
 array's element is kept across the program's code. Writing, a place inside such an element by value (the element, a
 message by value inside it at any depth, an optional's value or a oneof's alternative among them) is kept as an anchor,
 the container and the index and the steps down from the element (64 bytes an anchor, in plain blocks of the call, the
@@ -164,7 +164,7 @@ after each of its calls that no read follows (its default constructor, an add th
 constructor from two iterators, the assignment of what core built). Gone there (moved with a `vector`'s element too), the call ends in `std::logic_error`. A `resize`
 of such a bytes field that leaves it shorter than the input's bytes ends decode in `type_mismatch` with nothing
 copied, never a copy past its end. Not seen,
-limits of core's until its value operations let the reading see them (DESIGN 1510, 1511): the program's code inside one
+limits of core's until its value operations let the reading see them: the program's code inside one
 write of core's, that is a comparison or a hash of the program's while core puts an element into a set or a map, and a
 text type's `from_text` whose value
 core assigns straight after into the optional that `from_text` emptied (the reading then throws before the next field;
@@ -183,7 +183,7 @@ while its entry is there. Such a map that the program's code moves by a copy (a 
 copied) ends the call in `std::logic_error`, its last entry's code included, since which entries of the copy were
 written cannot be told; one moved with its nodes (its move) is written on. A set, a list and a map of the library's whose elements or
 values may hold messages are written the same way where their writing may run the program's code anywhere below (a
-getter, a setter or a value form of a view, a type's own text, a describe made object by object; package 1576), the
+getter, a setter or a value form of a view, a type's own text, a describe made object by object), the
 element's frames run inside the walk, by calls, and an element erased while it is written, its last getter included,
 ends the call in `std::logic_error`; where no code of the program runs below them they keep the container's own
 iteration, which nothing then changes, and its stack a level. Any other container's element is written inside its own
@@ -247,7 +247,7 @@ it runs short, never with a crash:
 - **encode and to_json through a set, a map or a list** whose elements hold messages (and another sequence that is not a
   `vector`, a `deque` or a fixed array): the element and what lies under it are written inside the walk of the
   container, by calls: over the held nodes of a set's, a list's or a map's of the library whose elements' writing may
-  run the program's code (package 1576), else inside the container's own iteration, which alone keeps an element
+  run the program's code, else inside the container's own iteration, which alone keeps an element
   another actor may erase meanwhile (a concurrent container's), written as the iteration meets it or not at all. A hashed map
   (`map`), whose order is no order, is written in the order of its keys' texts all the same: each entry is written as
   the iteration meets it, its key's text and where its bytes begin kept aside (a record of 32 bytes and the key's text
@@ -264,8 +264,8 @@ it runs short, never with a crash:
   as in any other container), texts, numbers, booleans and enums through one scratch element filled again for each
   element (a getter must not keep the address of its argument past its return): that code sees what the container held
   when the writing began and may erase from it meanwhile; a map of std's whose values' writing runs such code is
-  copied first the same way, its keys' texts and its values, and written from the copies in its own order (package
-  1576; its costs as [json::stringify](../json/stringify.md) says). An element that the program's code erases from a
+  copied first the same way, its keys' texts and its values, and written from the copies in its own order (its costs
+  as [json::stringify](../json/stringify.md) says). An element that the program's code erases from a
   container written by its own iteration (a map of the program's own, a `flat_map`, a map whose key has its own JSON
   form) while that element is written is the limit of this form: the iteration hands it out with no owner of its own,
   so the rest of it is read where it lay, a destroyed element, and the iteration goes on from it. The program's code

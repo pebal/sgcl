@@ -41,15 +41,15 @@ The numbers above were taken with the transform in plain C++. Since then the tra
 
 The cost moved to reading a key, where OpenSSL and Go pay it too: for a key used once, reading it and encapsulating costs what it did (ML-KEM-768 26.4 µs before, 26.3 µs after; ML-KEM-1024 38.5 µs both); every further encapsulation to the same key is the gain.
 
-**The random bytes.** An encapsulation takes 32 bytes from [random](random/README.md). When that was a call into the system each time, fixing the message instead (the derandomized form the tests have) made an encapsulation 1.3 to 1.5 µs faster in every set (512: 15 146 → 13 640 ns, 768: 23 064 → 21 551, 1024: 34 027 → 32 749, measured before the matrix was kept). Since 2026-09-27 `random` is a generator in the process, one per thread, seeded from the system (DESIGN 273; ChaCha20 then, and still for a request of 32 bytes), as OpenSSL's and Go's are: in the run of 2026-09-29 the encapsulations were 4 to 10 % under the run of 2026-09-27 while every other case was 3 to 4 % over it with the load.
+**The random bytes.** An encapsulation takes 32 bytes from [random](random/README.md). When that was a call into the system each time, fixing the message instead (the derandomized form the tests have) made an encapsulation 1.3 to 1.5 µs faster in every set (512: 15 146 → 13 640 ns, 768: 23 064 → 21 551, 1024: 34 027 → 32 749, measured before the matrix was kept). Since 2026-09-27 `random` is a generator in the process, one per thread, seeded from the system (ChaCha20 then, and still for a request of 32 bytes), as OpenSSL's and Go's are: in the run of 2026-09-29 the encapsulations were 4 to 10 % under the run of 2026-09-27 while every other case was 3 to 4 % over it with the load.
 
 ## random
 
 [random](random/README.md) is a generator in the process, one per thread, seeded from the system: ChaCha20 fills its
-buffer, and a request over 1 KiB runs AES-256-CTR on the processor's AES instructions, ChaCha20 where it has none
-(DESIGN 957). A request of 32 bytes costs about 21 ns, where a system call cost 1.5 µs and OpenSSL's `RAND_bytes` takes
+buffer, and a request over 1 KiB runs AES-256-CTR on the processor's AES instructions, ChaCha20 where it has none.
+A request of 32 bytes costs about 21 ns, where a system call cost 1.5 µs and OpenSSL's `RAND_bytes` takes
 200 ns, so a key, a nonce, an ML-KEM encapsulation or an ECDSA signature no longer pays a trip to the kernel. A large
-request runs at the pace of its cipher; its row is measured again with the next run of these tables.
+request runs at the pace of its cipher: [random](random/README.md#how-it-works) gives the times of three sizes.
 
 ## The AEADs without the instructions
 

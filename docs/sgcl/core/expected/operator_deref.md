@@ -38,8 +38,8 @@ Constant.
 
 ## Notes
 
-`std::expected`'s `*` and `->` without a value are undefined behaviour; here they are `value()` under another name
-(DESIGN 220). Where the value is passed on as a `T`, neither is written: the `expected` converts to its value by
+`std::expected`'s `*` and `->` without a value are undefined behaviour; here they are `value()` under another name.
+Where the value is passed on as a `T`, neither is written: the `expected` converts to its value by
 itself ([value, operator U](value.md)).
 
 ## Example

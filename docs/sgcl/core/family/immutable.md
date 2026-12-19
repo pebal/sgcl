@@ -45,7 +45,7 @@ None. What its members share is the promise, which each class keeps itself; thei
 ## Value
 
 None. The family is static: its operations are called per element, and what a function keeps past the call is
-the container itself, a copy of one word, not an erased one (DESIGN 786).
+the container itself, a copy of one word, not an erased one.
 
 ## The form of a function
 

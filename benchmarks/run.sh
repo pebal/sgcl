@@ -2,6 +2,7 @@
 # Runs the benchmark matrix against the binaries in a build directory and
 # prints the best of N runs for each cell. Optimized builds only.
 #   benchmarks/run.sh [build-dir=build-release] [runs=3]
+# the build directory configured with -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON
 set -e
 BIN=${1:-build-release}/benchmarks
 RUNS=${2:-3}

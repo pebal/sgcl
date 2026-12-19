@@ -47,9 +47,9 @@
 #
 # Homebrew's and Apple's clang alone: GCC has no unsigned-integer-overflow
 # check and MSVC none of them, and the configure stops there.
-set(SGCL_OVERFLOW_CHECKS "" CACHE STRING "clang's integer-overflow checks for everything this tree builds (unsigned-integer-overflow,signed-integer-overflow: the preset agent-overflow); empty: off")
+sgcl_setting(SGCL_OVERFLOW_CHECKS "" STRING "clang's integer-overflow checks for everything this tree builds (unsigned-integer-overflow,signed-integer-overflow: the preset agent-overflow); empty: off")
 option(SGCL_OVERFLOW_RECOVER "The overflow checks print and go on (a census of every place) instead of ending the program" OFF)
-set(SGCL_OVERFLOW_IGNORELIST "${CMAKE_SOURCE_DIR}/tools/overflow_ignorelist.txt")
+set(SGCL_OVERFLOW_IGNORELIST "${CMAKE_CURRENT_LIST_DIR}/overflow_ignorelist.txt")
 
 if(SGCL_OVERFLOW_CHECKS)
     if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")

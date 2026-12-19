@@ -60,9 +60,8 @@ The time the task takes. (2) adds the registration of the two signals and a task
 For a thread, `main` or another; never from a task, whose worker the wait would hold: a build with assertions says
 so at the call, before `f` is called (`run(f) blocks the worker: co_await f(token) from a task`), as
 [wait](task/wait.md) does. The token is stopped once, by the first of the two signals; what the program does with the
-stop is its own, and a program that ignores its token ends at the second signal. The signals are POSIX's; Windows
-comes with the platform matrix, and until then (2) throws there, as [signals](signals.md) does. `f` lives until
-`run` returns, so a lambda with captures may be passed as it is.
+stop is its own, and a program that ignores its token ends at the second signal. The signals are POSIX's; on Windows
+(2) throws, as [signals](signals.md) does. `f` lives until `run` returns, so a lambda with captures may be passed as it is.
 
 ## Example
 

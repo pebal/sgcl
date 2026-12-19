@@ -37,12 +37,12 @@ from:
   and iterated: what that code changes in the places the walk stands in throws as above, found after its count, before
   its iteration begins, after its `begin()` and again after its `end()`, before the container is touched again and before
   the walk reads an element of it or what follows it; a `begin()` that moves or destroys such a container itself (grows
-  the vector it lies in) is found before its `end()` is called on it (DESIGN 1624, 1650). The walk's own test of the
+  the vector it lies in) is found before its `end()` is called on it. The walk's own test of the
   element it is inside finds that element again in such a container by its `size()` and its `begin()`, called one
   after the other with nothing between them: a `size()` that moves or destroys the container there is not found before
   that `begin()` runs on it. An iterator whose own step,
   dereference, comparison or destructor moves or destroys the container it goes over, or what holds it, is the
-  program's defect, as with the iterators of std, and the behaviour is undefined (DESIGN 1651). A bytes value of such
+  program's defect, as with the iterators of std, and the behaviour is undefined. A bytes value of such
   a type is counted, then its `data()` taken, the places found good after each before a byte is read.
 - An object a `tracked_ptr` leads to is held while its fields are written: a getter that lets go of the pointer has
   the object written as it stood.
@@ -50,14 +50,14 @@ from:
   entries run the program's code (a value that is not a number, a string, an enum, bytes or a datetime, a value a
   view's value form stands over, or a key of a text type) is written entry by entry with the node of every entry held from the start: an entry such code erases
   before the walk reaches it is passed over, one it adds is not written, and an entry erased while its value is written
-  (its last getter included: the node is asked after the entry, package 1576) throws `std::logic_error` before
+  (its last getter included: the node is asked after the entry) throws `std::logic_error` before
   anything more of the value is read, its message's path naming the key from a copy made while the entry was there; the block's count is the entries written. Such a map moved by a copy (the element of a
   vector it lies in moved by the vector's growth) throws as the first item says, the walk being inside that element.
 - A set and a list of the library's node containers (a `list`, a `forward_list`, the sorted, hashed and ordered sets
   and their multi forms, a class derived from one) whose elements' writing may run the program's code anywhere inside
   them (a getter or an entry's view in the elements' view, a view's value form, a type's own text or JSON, a container
   of the program's own, a record described object by object, a variant or a tuple) are written the same way, the node of
-  every element held from the start (package 1576): an element such code erases before the walk reaches it is passed
+  every element held from the start: an element such code erases before the walk reaches it is passed
   over, one it adds is not written, and the element being written, erased by its own code (its last getter included),
   throws `std::logic_error`; the block's count is the elements written.
 - Any other set's, list's or map's elements (a set's or a list's whose elements run none of the program's code, a
@@ -70,7 +70,7 @@ from:
   elements, made first by the library with none of the program's code: the getter runs on a copy, and what the
   container held when its write began is written, whatever the getter erases or adds. A map of std's whose values a
   form stands over is copied first the same way, its keys' texts beside its values, and written from the copies in its
-  own order (package 1576; in its keys' order before, each entry found again by its key): an entry the getter erases
+  own order: an entry the getter erases
   meanwhile is written as it stood, one it adds is not. This is how [protobuf::encode](../protobuf/encode.md) writes
   them.
 - Not seen: an erase and an insert that leave a sequence's count and its element's place as they were, and an
@@ -104,8 +104,8 @@ program's own is told by its type's name when the walk reaches it (a few charact
 container: a record of an array and a map some 2 % slower to write): a container of the library or of std pays nothing
 more an element, and one of the program's own pays three readings of the places above (after its count, its `begin()`
 and its `end()`) and core's test after each element (a thousand numbers in a range of the program's own take at most 5 %
-longer to write than in a library vector, numbers in a map of its own 2 to 5 % longer than without those tests; DESIGN
-1624, 1650, 1651). An object a pointer leads to is held by a tracked word on the walk's stack while it is written: a
+longer to write than in a library vector, numbers in a map of its own 2 to 5 % longer than without those tests).
+An object a pointer leads to is held by a tracked word on the walk's stack while it is written: a
 level of a chain of pointers costs about 11 ns and some 210 bytes of stack more than it did (a record of eight links 11
 to 12 % slower to write). A map of the library's whose entries run the program's code is walked by the words of its
 entries' nodes, gathered in one pass of the map that runs none of the program's code (a word and two places an entry, on
@@ -117,7 +117,7 @@ container's elements is read once a container, from the types alone. A set's or 
 first: its numbers and texts into buffers of the call (the texts' bytes end to end, no allocation an element), an
 element with parts into one block of copies; a map's of std's has its keys' texts copied end to end beside its values,
 in one pass, no lookup an entry. A set and a list of the library's whose elements run the program's code are walked by
-the words of their elements' nodes as such a map is (package 1576), the element being written a step that asks its node
+the words of their elements' nodes as such a map is, the element being written a step that asks its node
 again whenever the program's code ran. Whether they run it is read once a container, from the elements' type and the
 views alone (each part of the type looked at once; a type of more than 64 parts is taken as one that runs it), as the
 JSON, CBOR, protobuf and XML writers read it: a set or a list of records whose writing reaches none of the program's

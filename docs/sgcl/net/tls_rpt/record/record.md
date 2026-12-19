@@ -11,7 +11,7 @@ record(std::nullptr_t) = delete;           // (4)
 ```
 
 1. A record of no destination.
-2. The record a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown (DESIGN 234). The text is
+2. The record a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown. The text is
    given as a [string_view](../../../core/aliases.md), which every text converts to: a string or a piece of one, a
    `std::string`, a `char*` or a `const char*` up to its NUL. It is read where it lies and not kept: the fields hold
    copies of its parts.

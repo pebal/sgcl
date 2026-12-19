@@ -33,7 +33,7 @@ root.
 
 ## How it works
 
-`authorize` follows DESIGN 534: the mapping first, then the authorization of what it maps to, both by the program's
+`authorize` does two things in order: the mapping first, then the authorization of what it maps to, both by the program's
 hook, before the tree is looked at. The client's path is cleaned as text against the home (a `..` takes the element
 before it, link or not), and the hook is asked with that name. The name is then walked in the tree below the root the
 answer maps it under — the tree's root for `allow`, for `replace` the replacement with the name taken off its end —

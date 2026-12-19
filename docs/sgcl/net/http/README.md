@@ -25,7 +25,7 @@ Security Policy by nonce, Idempotency-Key, load shedding by queue delay, live re
 [forward_proxy](forward_proxy/README.md) for the clients of [proxy](proxy/README.md), and what a
 test of HTTP code needs, Go's `httptest`: a [test_server](test_server/README.md) on the loopback, a
 [response_recorder](response_recorder/README.md) and a [test_request](test_request.md). It stands on the rest of [net](../README.md) (connections, [URLs](../url/README.md)), on
-[async](../../async/README.md) and on [io](../../io/README.md). `https://` goes over [TLS 1.3](../tls/README.md) (or 1.2, to a server
+[async](../../async/README.md) and on [io](../../io/README.md). `https://` goes over [TLS 1.3](../tls/README.md) (or 1.2, with a peer
 without 1.3), and
 HTTP/2 (RFC 9113) comes by ALPN over TLS, or by prior knowledge on a plain port (`h2c`), under the same types and
 handlers.

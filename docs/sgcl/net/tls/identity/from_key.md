@@ -36,7 +36,7 @@ queue on its lock, each holding its worker meanwhile, and every other task queue
 peers that open connections at the token's rate (2 to 10 a second for a card) can hold every worker and stall the
 whole program's runtime, not only TLS. A server that faces the internet signs with an HSM or a key of the module
 for that; what would lift it is an asynchronous signing step in the handshake, which signs on the blocking pool and
-gives the worker back meanwhile (a later package). An error of the token, or an RSA signature that does not verify
+gives the worker back meanwhile. An error of the token, or an RSA signature that does not verify
 under the key's own public key, ends that handshake with the alert internal_error: the peer reads it as a remote internal_error, the side whose token failed as its own; the next
 handshake asks the token again.
 

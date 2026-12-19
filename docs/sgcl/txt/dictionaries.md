@@ -15,8 +15,8 @@ Thai, Lao, Khmer and Burmese are written without spaces between their words, and
 a word ends in them is known only to a dictionary of the language. UAX #14 (rule LB1) and UAX #29 leave it to one,
 and without one the rules alone say little: a run of Thai never breaks into lines at all — its letters are one
 unbreakable piece, which [wrap](wrap.md) can only put on a line of its own — and every letter of it is a word of
-[word_breaks](word_breaks/README.md), as every ideograph of Chinese is. The dictionaries are optional headers
-(DESIGN 538): with one included, [word_breaks](word_breaks/README.md), [words](words/README.md),
+[word_breaks](word_breaks/README.md), as every ideograph of Chinese is. The dictionaries are optional headers:
+with one included, [word_breaks](word_breaks/README.md), [words](words/README.md),
 [line_breaks](line_breaks/README.md) and [wrap](wrap.md) cut a run of its script between its words, as ICU's
 `BreakIterator`, `Intl.Segmenter` and Java do. Chinese and Japanese lines are not the dictionary's: UAX #14 already
 breaks a line between two ideographs or kana, which is how both languages wrap.

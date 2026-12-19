@@ -1,6 +1,6 @@
 # The install test (ctest install_check): `cmake --install` of the build into
 # a scratch prefix, then three programs built against that prefix alone
-# (install/: the exported target SGCL::sgcl, include/ and lib/ of the prefix)
+# (install/: find_package(SGCL), the exported target SGCL::sgcl, include/ and lib/ of the prefix)
 # and run: one includes none of the optional headers and has none of their
 # units, the other includes some and has theirs (DESIGN 931: the archive of
 # the optional headers' units, lib/libsgcl_tables.a, installed and exported
@@ -118,7 +118,7 @@ if(TOOLCHAIN)
     set(TOOLCHAIN_FLAGS -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN})
 endif()
 run(${CMAKE_COMMAND} -S "${SOURCE_DIR}/tests/headers/install" -B "${WORK_DIR}/build"
-    -DCMAKE_CXX_COMPILER=${CXX} -DCMAKE_BUILD_TYPE=${TYPE} -DSGCL_PREFIX=${PREFIX} ${TOOLCHAIN_FLAGS} ${SANITIZER_FLAGS})
+    -DCMAKE_CXX_COMPILER=${CXX} -DCMAKE_BUILD_TYPE=${TYPE} -DSGCL_PREFIX=${PREFIX} -DCMAKE_PREFIX_PATH=${PREFIX} ${TOOLCHAIN_FLAGS} ${SANITIZER_FLAGS})
 run(${CMAKE_COMMAND} --build "${WORK_DIR}/build")
 # the program's compile lines name the prefix, never the source tree
 file(GLOB_RECURSE FLAGS "${WORK_DIR}/build/*flags.make")

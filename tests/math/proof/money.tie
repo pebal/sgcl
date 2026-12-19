@@ -25,15 +25,15 @@ page-of operator= operator_assign.md
 checks check( reached( invariant( allocate_as( sum_as( compound(
 shared b55baeeed051
 rest 7087b9bf22eb
-SELF() = default | body c66bb8b7dd6d | contract 78746a1addb5 | page money.md ece304a326e5
-SELF(const SELF &) = default | body ba54abbe5180 | contract 092a03c1a55c | page money.md ece304a326e5
+SELF() = default | body c66bb8b7dd6d | contract 78746a1addb5 | page money.md 50e1cca0b944
+SELF(const SELF &) = default | body ba54abbe5180 | contract 092a03c1a55c | page money.md 50e1cca0b944
 operator=(const SELF &) = default | body 7eb0a3a2aa68 | contract 22e677afa6f1 | page operator_assign.md 5f285801028f
-SELF(SELF &&) | body dc6a0f96c9f2 | contract 09c3167ff471 | page money.md ece304a326e5
+SELF(SELF &&) | body dc6a0f96c9f2 | contract 09c3167ff471 | page money.md 50e1cca0b944
 operator=(SELF &&) | body f56d69c57391 | contract aea558d2b34a | page operator_assign.md 5f285801028f
-SELF(const decimal &, const txt::currency &) | body dabb6b2eb3f9 | contract 47b26c4f694d | page money.md ece304a326e5
-SELF(int64_t, const txt::currency &, std::in_place_t) | body 0ffbb0482b75 | contract adef71c55f1c | page money.md ece304a326e5
-SELF(string_view) | body a14b8e3ee259 | contract 853810af1be0 | page money.md ece304a326e5
-SELF(std::nullptr_t) | body ce8bf565a418 | contract 6ad5aceb4a29 | page money.md ece304a326e5
+SELF(const decimal &, const txt::currency &) | body dabb6b2eb3f9 | contract 47b26c4f694d | page money.md 50e1cca0b944
+SELF(int64_t, const txt::currency &, std::in_place_t) | body 0ffbb0482b75 | contract adef71c55f1c | page money.md 50e1cca0b944
+SELF(string_view) | body a14b8e3ee259 | contract 853810af1be0 | page money.md 50e1cca0b944
+SELF(std::nullptr_t) | body ce8bf565a418 | contract 6ad5aceb4a29 | page money.md 50e1cca0b944
 parse(string_view) | body b3e525cd8ec6 | contract d41e9909e9fb | page parse.md 47450ed0683b
 amount() const | body 75f99bdb3052 | contract b31a1ce85179 | page amount.md 94731800e2fd
 currency() const | body 1025a826bf74 | contract 3bfd9d064fe8 | page currency.md 8dab4bdc55e3

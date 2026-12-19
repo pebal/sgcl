@@ -146,10 +146,10 @@ A type with `describe(field_list&)` ([field_list](../../core/field_list/README.m
   element (a getter's value of a record inside such an element copied for its writing); an element whose index is past
   the count, or an optional's value the program's code emptied, writing or reading, ends the call in
   `std::logic_error`; a list or a set of std's whose elements' writing runs the program's code is written from copies of
-  its elements made first, which that code cannot reach (DESIGN 1564); a list or a set of the library's whose
+  its elements made first, which that code cannot reach; a list or a set of the library's whose
   elements' writing runs the program's code is written over its held nodes, an element erased before its turn passed
   over, one added not written, the element under way erased, its container cleared, or the container destroyed with
-  its record while elements of it are still to write, ending the call in `std::logic_error` (package 1576); and one must not destroy the value given to the call, nor erase an element of a
+  its record while elements of it are still to write, ending the call in `std::logic_error`; and one must not destroy the value given to the call, nor erase an element of a
   container of the program's own being written, nor assign in its place, the counts unchanged, a record whose getter
   gives a value that cannot be copied by reference to memory the record owns elsewhere, as [from](from.md) says. Reading, a container inside an optional's value, which core fills inside one call
   of its own (each element read into a place of core's and then added), is asked again inside that call: after each
@@ -158,11 +158,11 @@ A type with `describe(field_list&)` ([field_list](../../core/field_list/README.m
   read follows (its default constructor, an add that gives a new container, its constructor from two iterators, the
   assignment of what core built); a value form's object after its value is read, before core gives the value to its
   setter; gone there, the call ends in `std::logic_error`. Not seen, limits of core's until its value operations let
-  the reading see them (DESIGN 1510, 1511): the program's code inside one write of core's, that is a comparison or a
+  the reading see them: the program's code inside one write of core's, that is a comparison or a
   hash of the program's while core puts an element into a set, and a text type's `from_text` whose value core assigns straight after
   into the optional that `from_text` emptied; such code must not do it. The reading finds that optional again after the
   `from_text`, an element's text or an attribute's, and ends in `std::logic_error` before the next field, as protobuf's
-  and avro's readers do (DESIGN 1558); the assignment itself is core's.
+  and avro's readers do; the assignment itself is core's.
 - The mapping goes through a tree: the element is read whole into nodes and the nodes mapped. Its error has the
   path inside (`/catalog/book[2]/price`, indexes from 1 as XPath counts, `@id` for an attribute, `text()` for the
   text) and the place where the element read began: the root for `parse<T>`, the element for

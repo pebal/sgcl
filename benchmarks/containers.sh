@@ -2,6 +2,7 @@
 # The container matrix: sgcl against std, ns per operation, the footprint
 # of the built container (see containers/containers.cpp) and the peak RSS of the run.
 #   benchmarks/containers.sh [build-dir=build-release] [n=1000000]
+# the build directory configured with -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON
 BIN=${1:-build-release}/benchmarks/bench_containers
 N=${2:-1000000}
 echo "| case | sgcl ns/op | std ns/op | sgcl footprint | std footprint | sgcl peak RSS | std peak RSS |"

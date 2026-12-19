@@ -80,7 +80,7 @@ count. On 2026-10-17 it read (of the scenes, against Vision): Data Matrix 109 of
 PDF417 83 of 144 (128), Code 128 90 of 132 (128), EAN-13 126 of 132 (132). It is weaker than Vision under blur
 (every symbology: Code 128 none of 12), for PDF417 turned or tilted (1 of 24) and among clutter (none of 12), for
 Code 128 on a cylinder (none of 12), turned or tilted (14 of 24), for Data Matrix turned, tilted or unevenly lit,
-and for damaged Aztec and PDF417 (3 of 12 each); a package for the readers' robustness follows.
+and for damaged Aztec and PDF417 (3 of 12 each).
 
 ## Example
 

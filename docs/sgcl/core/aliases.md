@@ -56,8 +56,8 @@ at the call. Its constructors are the standard's, and so are its promises: made 
 to a NUL, so a null pointer is no text and an array without a NUL is read past its end — where a function that takes
 a slice or a `const string&` reads a null pointer as the empty text and an array up to its first NUL or its end. It
 declares nothing: it is not a member of [family::text](family/text.md), the family of the objects that give their
-text, but the view every other text reaches a function through; a function that keeps text takes a `const string&`,
-the form of RULES "Text in".
+text, but the view every other text reaches a function through; a function that keeps text takes a `const string&`, so
+that a text that is a string already is kept without a copy.
 
 `span<T>` is the standard's `std::span<T>` under the library's name: the parameter of a function that only reads
 bytes or elements of contiguous memory, `span<const byte>`, `span<const int>`, which every contiguous container of

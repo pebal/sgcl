@@ -12,10 +12,12 @@ compiles alone. The tool is run over the tree:
 
   1. with no baseline: exactly the two findings of warn.h, exit 1;
   2. the clean header alone: no finding, exit 0;
-  3. --write-baseline, then a run: both baselined, exit 0;
+  3. --write-baseline with the error there: exit 1 and no file; a baseline
+     holding the error: exit 2, the entry named, nothing compiled; the error
+     made a second warning, --write-baseline, then a run: both baselined, exit 0;
   4. three lines inserted above the findings: still baselined, exit 0;
   5. a new warning added: one NEW finding, named, exit 1;
-  6. the error removed: exit 0, its entry reported as fixed;
+  6. the second warning removed: exit 0, its entry reported as fixed;
   7. a compiler that does not exist: exit 77;
   8. a template whose warning names the instantiation in quotes ('W<int>', outside
      [with ...]): two instantiations are one finding, and a third, in a header that
@@ -124,7 +126,21 @@ def main():
         check(code == 0 and not rows, "the clean header alone gives nothing (exit %d, %d rows)\n%s" % (code, len(rows), text))
         print("2. clean.h alone: exit %d" % code)
 
-        # 3. frozen by the baseline
+        # 3. frozen by the baseline: warnings alone
+        baseline = os.path.join(root, "baseline.txt")
+        code, text, _ = run(root, cxx, "--write-baseline")
+        check(code == 1 and not os.path.exists(baseline) and "baseline not written" in text,
+              "an error is not written into a baseline (exit %d)\n%s" % (code, text))
+        with open(baseline, "w", encoding="utf-8") as f:
+            f.write("sgcl/warn.h\twarning\tunused parameter 'never' [-Wunused-parameter]\t"
+                    "inline int unused(int used, int never) { return used; }\n"
+                    "sgcl/warn.h\terror\t'never_declared_name' was not declared in this scope\t"
+                    "inline int undeclared() { return never_declared_name; }\n")
+        code, text, rows = run(root, cxx)
+        check(code == 2 and not rows and "an error in the baseline: sgcl/warn.h: 'never_declared_name'" in text and "never'" not in text,
+              "a baseline holding an error is refused, the error alone named (exit %d)\n%s" % (code, text))
+        os.remove(baseline)
+        edit(warn, lambda t: t.replace("return never_declared_name;", "int never_used = 0; return 0;", 1))
         code, text, _ = run(root, cxx, "--write-baseline")
         check(code == 0 and os.path.exists(os.path.join(root, "baseline.txt")), "the baseline is written (exit %d)\n%s" % (code, text))
         code, text, rows = run(root, cxx)
@@ -149,9 +165,9 @@ def main():
         print("5. a new finding: exit %d" % code)
 
         # 6. a fix leaves its entry to --write-baseline, without failing
-        edit(warn, lambda t: t.replace("return never_declared_name;", "return 0;", 1))
+        edit(warn, lambda t: t.replace("int never_used = 0; ", "", 1))
         code, text, rows = run(root, cxx)
-        check(code == 0 and "nothing any more" in text and "never_declared_name" in text,
+        check(code == 0 and "nothing any more" in text and "never_used" in text,
               "a fixed finding is reported, not failed (exit %d)\n%s" % (code, text))
         print("6. a fixed finding: exit %d" % code)
 

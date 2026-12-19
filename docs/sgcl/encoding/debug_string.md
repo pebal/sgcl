@@ -23,7 +23,7 @@ may run the program's code, by core's own walk where the types' tables show none
 and past it by places kept on that stack (a pointer element by its object, held).
 Where it keeps places (past the thread's stack), a range of the program's own whose iterator gives its elements by
 value (a temporary at each step, gone when the step ends) is kept as copies core makes of its elements by their copy constructor, held to the end of the call: a copy an element and one block a range;
-one whose elements cannot be copied ends the call there with `std::logic_error` (DESIGN 1624).
+one whose elements cannot be copied ends the call there with `std::logic_error`.
 Nor has an element a place to keep in a map of the program's own whose iterator gives its entries by value, or in any
 container of the program's own whose iterator gives a reference to what it holds itself
 ([field_list](../core/field_list/README.md#rules) says what its references may lead to).
@@ -62,7 +62,7 @@ list's, a forward_list's and a set's elements are copied first, element by eleme
 the program's code, and the value form reads the copies: what the container held when the walk began is given, an
 element the program's code erases meanwhile still is, one it adds is not. A map of std's is copied first the same way,
 its keys' texts end to end beside its values (a key's text of the program's run on a copy of the key), and given in the
-order of its keys' texts (package 1576; core's walk finding each entry again by its key before): an entry the
+order of its keys' texts: an entry the
 program's code erases meanwhile still is given, one it adds is not. A copy is given through one element or value
 filled again for the next, so a getter must not keep the address of its argument past its return.
 [json::stringify](json/stringify.md) and [cbor::encode](cbor/encode.md) take the same decision and the same copies. A
@@ -80,13 +80,13 @@ the walk cannot see it. That holds while core keeps no node of such a container'
 finds each entry of such a map with `find` again by its key in the map's own order (its cost unmeasured), and for any
 other such container nothing cheaper than a search of the whole container after each call of the program's code.
 A sequence or a set of the program's own walked by its iteration has its `begin()` and its `end()` each followed
-by the walk's test of its open values before the container or an element is touched again (DESIGN 1624), so that a
+by the walk's test of its open values before the container or an element is touched again, so that a
 `begin()` that moves or destroys the container itself (grows the vector it lies in) is found as a getter's change is,
 before its `end()` runs on it. A map of the program's own has the test after its `begin()`, its `end()` and, in key
-order, its `size()`, its `find` and a key of its own type made or copied, before the map or an entry is touched again
-(DESIGN 1650). Not caught: an operation of the iterator itself (a dereference, a step, a comparison, the end of its
+order, its `size()`, its `find` and a key of its own type made or copied, before the map or an entry is touched again.
+Not caught: an operation of the iterator itself (a dereference, a step, a comparison, the end of its
 life) that moves or destroys the sequence, the set or the map it goes over, or what holds it: as with the iterators of
-std, that is the program's defect, and the behaviour is undefined (DESIGN 1651). Nor does it count as the program's code
+std, that is the program's defect, and the behaviour is undefined. Nor does it count as the program's code
 the `size()` and the access by index of such a container that is random-access: core reaches it by index as it reaches a
 vector, so a change that code makes is seen only by the test the next call of the program's code brings; lifting it
 takes core's operations telling the walk that a container's own operations are the program's.

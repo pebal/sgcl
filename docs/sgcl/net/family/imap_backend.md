@@ -62,7 +62,7 @@ Optional, each taken where the class has it, else the value's way ([backend](../
 
 An optional operation that takes `const string&` for a text the store only reads, and an `authenticate` that takes it
 for the user or the password, do not compile: a backend made of such a store stops at a `static_assert` that names the
-operation and the form it takes (`imap_backend: quota takes the user as string_view (DESIGN 972)`). The operations are
+operation and the form it takes (its message begins `imap_backend: quota takes the user as string_view`). The operations are
 called on a non-`const` object and need not be `const`; the contract asks for no `noexcept`.
 
 ## Implications

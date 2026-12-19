@@ -12,17 +12,46 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(SGCL_BUILD_TESTS "Build unit and stress tests (requires external/googletest)" ON)
-option(SGCL_BUILD_BENCHMARKS "Build benchmarks (always optimized)" ON)
-set(SGCL_SANITIZER "" CACHE STRING "Sanitizer for tests: address, address,undefined, thread or empty")
+# Whether this tree is the project being configured, or a part of another one
+# that took it with add_subdirectory (README.md, "Dependencies and usage";
+# ctest subproject_check). There CMAKE_SOURCE_DIR and CMAKE_BINARY_DIR are the
+# other project's: the library's own files are named from PROJECT_SOURCE_DIR,
+# what its build makes from PROJECT_BINARY_DIR, in the tests' and the
+# benchmarks' CMakeLists.txt too. (PROJECT_IS_TOP_LEVEL is CMake 3.21's.)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(SGCL_TOP_LEVEL ON)
+else()
+    set(SGCL_TOP_LEVEL OFF)
+endif()
+
+# A setting that is no ON/OFF option: a cache entry, as set(... CACHE) makes
+# one, but a plain variable another project set before add_subdirectory stays
+# in force, as it does for option(). In this CMake's policies (CMP0126 OLD)
+# set(... CACHE) removes such a variable from the scope it runs in when it
+# makes the entry, so that project's setting would count from its second
+# configure on and not in the first; here that scope is the function's own.
+function(sgcl_setting NAME DEFAULT TYPE DOC)
+    set(${NAME} "${DEFAULT}" CACHE ${TYPE} "${DOC}")
+endfunction()
+
+# The tests are the library's own work: built by default where it is the
+# project itself, not in another project that uses it. The benchmarks are
+# built where they are asked for alone (the presets agent-* and apple-* ask)
+option(SGCL_BUILD_TESTS "Build unit and stress tests (requires external/googletest)" ${SGCL_TOP_LEVEL})
+option(SGCL_BUILD_BENCHMARKS "Build benchmarks (always optimized)" OFF)
+sgcl_setting(SGCL_SANITIZER "" STRING "Sanitizer for everything this tree builds: address, address,undefined, thread or empty")
 set_property(CACHE SGCL_SANITIZER PROPERTY STRINGS "" address "address,undefined" thread)
 
 # Sanitizer flags applied to everything built in this tree (the library,
 # tests, benchmarks, googletest); set before the library, whose objects must
-# be built alike (sgcl/core/config.h: SGCL_BUILD_SYMBOL). address,undefined
+# be built alike (sgcl/core/config.h: SGCL_BUILD_SYMBOL). In another project
+# they reach no target of its own by the directory, so sgcl_add_library gives
+# them to the programs that link the library. address,undefined
 # adds the undefined-behaviour sanitizer to the address one (the agent-asan
 # preset, DESIGN 750); MSVC has no undefined-behaviour sanitizer and builds
 # address alone.
+set(SGCL_SANITIZER_COMPILE_OPTIONS "")
+set(SGCL_SANITIZER_LINK_OPTIONS "")
 if(SGCL_SANITIZER)
     string(REPLACE "," ";" SGCL_SANITIZER_LIST "${SGCL_SANITIZER}")
     if(MSVC)
@@ -31,25 +60,29 @@ if(SGCL_SANITIZER)
             message(STATUS "SGCL: MSVC has no undefined-behaviour sanitizer: building with /fsanitize=address alone")
         endif()
         string(REPLACE ";" "," SGCL_SANITIZER_MSVC "${SGCL_SANITIZER_LIST}")
-        add_compile_options(/fsanitize=${SGCL_SANITIZER_MSVC})
+        set(SGCL_SANITIZER_COMPILE_OPTIONS /fsanitize=${SGCL_SANITIZER_MSVC})
     else()
-        add_compile_options(-fsanitize=${SGCL_SANITIZER} -fno-omit-frame-pointer -g)
-        add_link_options(-fsanitize=${SGCL_SANITIZER})
+        set(SGCL_SANITIZER_COMPILE_OPTIONS -fsanitize=${SGCL_SANITIZER} -fno-omit-frame-pointer -g)
+        set(SGCL_SANITIZER_LINK_OPTIONS -fsanitize=${SGCL_SANITIZER})
         if("address" IN_LIST SGCL_SANITIZER_LIST AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             # locals must stay on the real stack: the collector scans it for roots
-            add_compile_options(-fsanitize-address-use-after-return=never)
+            list(APPEND SGCL_SANITIZER_COMPILE_OPTIONS -fsanitize-address-use-after-return=never)
         endif()
     endif()
+    add_compile_options(${SGCL_SANITIZER_COMPILE_OPTIONS})
+    add_link_options(${SGCL_SANITIZER_LINK_OPTIONS})
     message(STATUS "SGCL: building with -fsanitize=${SGCL_SANITIZER}")
 endif()
 
 # The integer-wrap build (SGCL_OVERFLOW_CHECKS, the preset agent-overflow;
 # docs/tools/overflow_checks.md), set before the library as the sanitizers are
-include(${CMAKE_SOURCE_DIR}/tools/overflow_checks.cmake)
+include(${PROJECT_SOURCE_DIR}/tools/overflow_checks.cmake)
 
 # A function that falls off its end without a value stops the build (package
 # 1437): in every target of this tree, the library and its variants, the tests,
-# the benchmarks, googletest. A plain function returning a task with no co_
+# the benchmarks, googletest, and in no target of another project that takes
+# the library (a directory's options reach the directories below it alone).
+# A plain function returning a task with no co_
 # statement (package 1433's first cut of a fix) returns nothing at all, which
 # clang printed as a warning while the build passed. The fuzz harnesses,
 # compiled by tests/fuzz/run.sh's own command, carry the same flag; the docs'
@@ -96,8 +129,8 @@ separate_arguments(SGCL_TOOL_CXX_FLAG_LIST UNIX_COMMAND "${SGCL_TOOL_CXX_FLAGS}"
 # conservative-stack's tip, so that a package changing the lint, built by the
 # seat over that tip, does not change every unit's command line; empty (the
 # default), the plugin is this tree's own.
-set(SGCL_RULES_LINT_PLUGIN_PATH "" CACHE FILEPATH "A rules lint plugin built elsewhere, loaded instead of this tree's (the build seat's, DESIGN 1303); empty: this tree's own")
-if(DEFINED SGCL_BREW_CLANG_VERSION AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+sgcl_setting(SGCL_RULES_LINT_PLUGIN_PATH "" FILEPATH "A rules lint plugin built elsewhere, loaded instead of this tree's (the build seat's, DESIGN 1303); empty: this tree's own")
+if(DEFINED SGCL_BREW_CLANG_VERSION AND SGCL_TOP_LEVEL)
     set(SGCL_RULES_LINT_PLUGIN_DEFAULT ON)
 else()
     set(SGCL_RULES_LINT_PLUGIN_DEFAULT OFF)
@@ -184,7 +217,7 @@ endfunction()
 # with assertions alone does not make (DESIGN 670;
 # src/core/detail/library_settings.h; tests_core_diagnostics links a variant).
 option(SGCL_SHARED "Build sgcl as a shared library (static by default)" OFF)
-set(SGCL_DEFINITIONS "" CACHE STRING "The library's settings (sgcl/core/config.h), NAME=VALUE;...")
+sgcl_setting(SGCL_DEFINITIONS "" STRING "The library's settings (sgcl/core/config.h), NAME=VALUE;...")
 set(SGCL_LIBRARY_SETTINGS
     SGCL_HEAP_FREE_CHUNK_RESERVE SGCL_HEAP_TRIM_IDLE_CYCLES SGCL_RELEASE_THREAD_PAGES SGCL_SWEEP_THREADS_MAX
     SGCL_MARK_OBJECT_THRESHOLD SGCL_MARK_PREFETCH_WINDOW SGCL_BACKOFF_MAX SGCL_WORKERS SGCL_WORKER_SPIN_US
@@ -277,12 +310,7 @@ option(SGCL_HIDDEN_VISIBILITY "Release: hide the symbols of the static library a
 # whole target (794 units, 89 s, 1746 s of CPU against one unit without the
 # header); under Ninja one unit. The agent-* presets therefore use Ninja
 # (CMakePresets.json, DESIGN 1285); a Makefile build pays it.
-if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
-    set(SGCL_LIBRARY_PCH_DEFAULT ON)
-else()
-    set(SGCL_LIBRARY_PCH_DEFAULT OFF)
-endif()
-option(SGCL_LIBRARY_PCH "Precompile the core umbrella and the common std headers for the library's sources" ${SGCL_LIBRARY_PCH_DEFAULT})
+option(SGCL_LIBRARY_PCH "Precompile the core umbrella and the common std headers for the library's sources" ${SGCL_TOP_LEVEL})
 set(SGCL_LIBRARY_PCH_HEADERS <sgcl/core.h> <algorithm> <atomic> <chrono> <cstdint> <cstring> <functional> <map> <memory>
     <random> <set> <string> <string_view> <thread> <unordered_map> <vector>)
 set(SGCL_LIBRARY_PCH_SKIP
@@ -333,6 +361,19 @@ function(sgcl_add_library NAME TYPE)
         endif()
     endforeach()
     target_link_libraries(${NAME} PUBLIC Threads::Threads)
+    # In another project the library's headers are system headers, as those of
+    # an installed library are for CMake: a program's own -Wall -Wextra
+    # -Werror is about its sources. The library itself, and everything in this
+    # tree, compiles them with their warnings
+    if(NOT SGCL_TOP_LEVEL)
+        target_include_directories(${NAME} SYSTEM INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>)
+    endif()
+    # SGCL_SANITIZER in another project: its programs are built and linked as
+    # the library is (in this tree the directory's options reach them all)
+    if(NOT SGCL_TOP_LEVEL AND SGCL_SANITIZER)
+        target_compile_options(${NAME} INTERFACE ${SGCL_SANITIZER_COMPILE_OPTIONS})
+        target_link_options(${NAME} INTERFACE ${SGCL_SANITIZER_LINK_OPTIONS})
+    endif()
     # the units of the optional headers (SGCL_TABLE_SOURCES above): an
     # archive of their own, NAME_tables, one object a unit (no unity build),
     # compiled as a program of NAME is (NAME's interface: SGCL_SHARED, the
@@ -474,7 +515,7 @@ function(sgcl_optimized_library NAME)
 endfunction()
 
 # sgcl_embed_files: files compiled into a program, for io::embedded_fs
-include(${CMAKE_CURRENT_SOURCE_DIR}/tools/sgcl_embed.cmake)
+include(${PROJECT_SOURCE_DIR}/tools/sgcl_embed.cmake)
 
 # One subdirectory per module (core, concurrent, async, io, ...), each with
 # its own detail/; the includes inside are spelled from the root in angle
@@ -504,6 +545,9 @@ install(EXPORT sgclTargets
     NAMESPACE SGCL::
     DESTINATION lib/cmake/SGCL
 )
+install(FILES tools/SGCLConfig.cmake
+    DESTINATION lib/cmake/SGCL
+)
 
 # The licence and the attributions travel with the binaries: LICENSE, NOTICE
 # (the third-party data the library and its headers carry) and the full texts
@@ -517,128 +561,136 @@ install(DIRECTORY licenses/
     PATTERN tests EXCLUDE
 )
 
-# OpenSSL 3's libcrypto: the oracle the crypto tests and benchmarks hold the
-# module against, linked to them alone, never to the library. Homebrew's
-# openssl@3 on macOS, the system's elsewhere; where it is not found the
-# crypto tests are not built and the benchmarks have no openssl side.
-if(APPLE)
-    set(SGCL_OPENSSL_DEFAULT "/opt/homebrew/opt/openssl@3")
-else()
-    set(SGCL_OPENSSL_DEFAULT "/usr")
-endif()
-set(SGCL_OPENSSL_ROOT "${SGCL_OPENSSL_DEFAULT}" CACHE PATH "An OpenSSL 3 installation, the crypto tests' and benchmarks' oracle")
-find_library(SGCL_LIBCRYPTO NAMES crypto HINTS "${SGCL_OPENSSL_ROOT}/lib" "${SGCL_OPENSSL_ROOT}/lib64" NO_DEFAULT_PATH)
-if(SGCL_LIBCRYPTO AND EXISTS "${SGCL_OPENSSL_ROOT}/include/openssl/evp.h")
-    set(SGCL_HAVE_OPENSSL TRUE)
-else()
-    set(SGCL_HAVE_OPENSSL FALSE)
-    message(STATUS "SGCL: no OpenSSL 3 at SGCL_OPENSSL_ROOT (${SGCL_OPENSSL_ROOT}): tests_crypto runs the vectors alone, without the oracle")
-endif()
-
-# liblzma (xz's): the oracle of the LZMA tests and the other side of
-# bench_lzma, linked to them alone. Homebrew's xz on macOS, the system's
-# elsewhere; where it is not found the tests that need it are skipped and
-# the benchmark measures the library only.
-if(APPLE)
-    set(SGCL_XZ_DEFAULT "/opt/homebrew/opt/xz")
-else()
-    set(SGCL_XZ_DEFAULT "/usr")
-endif()
-set(SGCL_XZ_ROOT "${SGCL_XZ_DEFAULT}" CACHE PATH "An xz (liblzma) installation, the LZMA tests' and benchmark's oracle")
-find_library(SGCL_LIBLZMA NAMES lzma HINTS "${SGCL_XZ_ROOT}/lib" "${SGCL_XZ_ROOT}/lib64" NO_DEFAULT_PATH)
-if(SGCL_LIBLZMA AND EXISTS "${SGCL_XZ_ROOT}/include/lzma.h")
-    set(SGCL_HAVE_LIBLZMA TRUE)
-else()
-    set(SGCL_HAVE_LIBLZMA FALSE)
-    message(STATUS "SGCL: no liblzma at SGCL_XZ_ROOT (${SGCL_XZ_ROOT}): the LZMA tests against it are skipped")
-endif()
-
-# libyaml: the other side of bench_yaml (Go's standard library has no YAML),
-# linked to it alone; where it is not found the benchmark measures the library only
-if(APPLE)
-    set(SGCL_LIBYAML_DEFAULT "/opt/homebrew/opt/libyaml")
-else()
-    set(SGCL_LIBYAML_DEFAULT "/usr")
-endif()
-set(SGCL_LIBYAML_ROOT "${SGCL_LIBYAML_DEFAULT}" CACHE PATH "A libyaml installation, bench_yaml's reference")
-find_library(SGCL_LIBYAML NAMES yaml HINTS "${SGCL_LIBYAML_ROOT}/lib" "${SGCL_LIBYAML_ROOT}/lib64" NO_DEFAULT_PATH)
-if(SGCL_LIBYAML AND EXISTS "${SGCL_LIBYAML_ROOT}/include/yaml.h")
-    set(SGCL_HAVE_LIBYAML TRUE)
-else()
-    set(SGCL_HAVE_LIBYAML FALSE)
-endif()
-
-# BLAKE3's C library, its authors': the reference the BLAKE3 tests and
-# bench_crypto hold the module to (Go has no BLAKE3), linked to them alone.
-# Homebrew's blake3 on macOS, the system's elsewhere; where it is not found
-# the tests run the published vectors alone and the benchmark has no
-# reference side.
-if(APPLE)
-    set(SGCL_BLAKE3_DEFAULT "/opt/homebrew/opt/blake3")
-else()
-    set(SGCL_BLAKE3_DEFAULT "/usr")
-endif()
-set(SGCL_BLAKE3_ROOT "${SGCL_BLAKE3_DEFAULT}" CACHE PATH "A BLAKE3 C library installation, the BLAKE3 tests' and benchmark's reference")
-find_library(SGCL_LIBBLAKE3 NAMES blake3 HINTS "${SGCL_BLAKE3_ROOT}/lib" "${SGCL_BLAKE3_ROOT}/lib64" NO_DEFAULT_PATH)
-if(SGCL_LIBBLAKE3 AND EXISTS "${SGCL_BLAKE3_ROOT}/include/blake3.h")
-    set(SGCL_HAVE_BLAKE3 TRUE)
-else()
-    set(SGCL_HAVE_BLAKE3 FALSE)
-    message(STATUS "SGCL: no BLAKE3 C library at SGCL_BLAKE3_ROOT (${SGCL_BLAKE3_ROOT}): the BLAKE3 tests run the published vectors alone")
-endif()
-
-# xxHash, LZ4, zstd and brotli (Homebrew's on macOS, the system's
-# elsewhere): the oracles of the tests of XXH32/XXH64 and of the compress
-# formats of the same names, and the other side of their benchmarks, linked
-# to those alone. SGCL_HAVE_<NAME> says which were found; a test or a
-# benchmark case that needs a missing one is skipped.
-if(APPLE)
-    set(SGCL_REFERENCE_DEFAULT "/opt/homebrew/opt")
-else()
-    set(SGCL_REFERENCE_DEFAULT "")
-endif()
-set(SGCL_REFERENCE_ROOT "${SGCL_REFERENCE_DEFAULT}" CACHE PATH "Where xxhash, lz4, zstd and brotli are installed, one directory each (empty: the system's)")
-function(sgcl_find_reference NAME HEADER)
-    if(SGCL_REFERENCE_ROOT)
-        set(ROOT "${SGCL_REFERENCE_ROOT}/${NAME}")
+# The libraries the tests and the benchmarks compare with, looked for only
+# where one of the two is built: a project that takes the library alone is
+# asked for none of them and told of none.
+if(SGCL_BUILD_TESTS OR SGCL_BUILD_BENCHMARKS)
+    # OpenSSL 3's libcrypto: the oracle the crypto tests and benchmarks hold the
+    # module against, linked to them alone, never to the library. Homebrew's
+    # openssl@3 on macOS, the system's elsewhere; where it is not found the
+    # crypto tests are not built and the benchmarks have no openssl side.
+    if(APPLE)
+        set(SGCL_OPENSSL_DEFAULT "/opt/homebrew/opt/openssl@3")
     else()
-        set(ROOT "/usr")
+        set(SGCL_OPENSSL_DEFAULT "/usr")
     endif()
-    set(LIBS "")
-    foreach(L ${ARGN})
-        find_library(SGCL_LIB_${L} NAMES ${L} HINTS "${ROOT}/lib" "${ROOT}/lib64" NO_DEFAULT_PATH)
-        if(NOT SGCL_LIB_${L})
+    sgcl_setting(SGCL_OPENSSL_ROOT "${SGCL_OPENSSL_DEFAULT}" PATH "An OpenSSL 3 installation, the crypto tests' and benchmarks' oracle")
+    find_library(SGCL_LIBCRYPTO NAMES crypto HINTS "${SGCL_OPENSSL_ROOT}/lib" "${SGCL_OPENSSL_ROOT}/lib64" NO_DEFAULT_PATH)
+    if(SGCL_LIBCRYPTO AND EXISTS "${SGCL_OPENSSL_ROOT}/include/openssl/evp.h")
+        set(SGCL_HAVE_OPENSSL TRUE)
+    else()
+        set(SGCL_HAVE_OPENSSL FALSE)
+        message(STATUS "SGCL: no OpenSSL 3 at SGCL_OPENSSL_ROOT (${SGCL_OPENSSL_ROOT}): tests_crypto runs the vectors alone, without the oracle")
+    endif()
+
+    # liblzma (xz's): the oracle of the LZMA tests and the other side of
+    # bench_lzma, linked to them alone. Homebrew's xz on macOS, the system's
+    # elsewhere; where it is not found the tests that need it are skipped and
+    # the benchmark measures the library only.
+    if(APPLE)
+        set(SGCL_XZ_DEFAULT "/opt/homebrew/opt/xz")
+    else()
+        set(SGCL_XZ_DEFAULT "/usr")
+    endif()
+    sgcl_setting(SGCL_XZ_ROOT "${SGCL_XZ_DEFAULT}" PATH "An xz (liblzma) installation, the LZMA tests' and benchmark's oracle")
+    find_library(SGCL_LIBLZMA NAMES lzma HINTS "${SGCL_XZ_ROOT}/lib" "${SGCL_XZ_ROOT}/lib64" NO_DEFAULT_PATH)
+    if(SGCL_LIBLZMA AND EXISTS "${SGCL_XZ_ROOT}/include/lzma.h")
+        set(SGCL_HAVE_LIBLZMA TRUE)
+    else()
+        set(SGCL_HAVE_LIBLZMA FALSE)
+        message(STATUS "SGCL: no liblzma at SGCL_XZ_ROOT (${SGCL_XZ_ROOT}): the LZMA tests against it are skipped")
+    endif()
+
+    # libyaml: the other side of bench_yaml (Go's standard library has no YAML),
+    # linked to it alone and looked for with the benchmarks alone; where it is
+    # not found the benchmark measures the library only
+    if(SGCL_BUILD_BENCHMARKS)
+        if(APPLE)
+            set(SGCL_LIBYAML_DEFAULT "/opt/homebrew/opt/libyaml")
+        else()
+            set(SGCL_LIBYAML_DEFAULT "/usr")
+        endif()
+        sgcl_setting(SGCL_LIBYAML_ROOT "${SGCL_LIBYAML_DEFAULT}" PATH "A libyaml installation, bench_yaml's reference")
+        find_library(SGCL_LIBYAML NAMES yaml HINTS "${SGCL_LIBYAML_ROOT}/lib" "${SGCL_LIBYAML_ROOT}/lib64" NO_DEFAULT_PATH)
+        if(SGCL_LIBYAML AND EXISTS "${SGCL_LIBYAML_ROOT}/include/yaml.h")
+            set(SGCL_HAVE_LIBYAML TRUE)
+        else()
+            set(SGCL_HAVE_LIBYAML FALSE)
+        endif()
+    endif()
+
+    # BLAKE3's C library, its authors': the reference the BLAKE3 tests and
+    # bench_crypto hold the module to (Go has no BLAKE3), linked to them alone.
+    # Homebrew's blake3 on macOS, the system's elsewhere; where it is not found
+    # the tests run the published vectors alone and the benchmark has no
+    # reference side.
+    if(APPLE)
+        set(SGCL_BLAKE3_DEFAULT "/opt/homebrew/opt/blake3")
+    else()
+        set(SGCL_BLAKE3_DEFAULT "/usr")
+    endif()
+    sgcl_setting(SGCL_BLAKE3_ROOT "${SGCL_BLAKE3_DEFAULT}" PATH "A BLAKE3 C library installation, the BLAKE3 tests' and benchmark's reference")
+    find_library(SGCL_LIBBLAKE3 NAMES blake3 HINTS "${SGCL_BLAKE3_ROOT}/lib" "${SGCL_BLAKE3_ROOT}/lib64" NO_DEFAULT_PATH)
+    if(SGCL_LIBBLAKE3 AND EXISTS "${SGCL_BLAKE3_ROOT}/include/blake3.h")
+        set(SGCL_HAVE_BLAKE3 TRUE)
+    else()
+        set(SGCL_HAVE_BLAKE3 FALSE)
+        message(STATUS "SGCL: no BLAKE3 C library at SGCL_BLAKE3_ROOT (${SGCL_BLAKE3_ROOT}): the BLAKE3 tests run the published vectors alone")
+    endif()
+
+    # xxHash, LZ4, zstd and brotli (Homebrew's on macOS, the system's
+    # elsewhere): the oracles of the tests of XXH32/XXH64 and of the compress
+    # formats of the same names, and the other side of their benchmarks, linked
+    # to those alone. SGCL_HAVE_<NAME> says which were found; a test or a
+    # benchmark case that needs a missing one is skipped.
+    if(APPLE)
+        set(SGCL_REFERENCE_DEFAULT "/opt/homebrew/opt")
+    else()
+        set(SGCL_REFERENCE_DEFAULT "")
+    endif()
+    sgcl_setting(SGCL_REFERENCE_ROOT "${SGCL_REFERENCE_DEFAULT}" PATH "Where xxhash, lz4, zstd and brotli are installed, one directory each (empty: the system's)")
+    function(sgcl_find_reference NAME HEADER)
+        if(SGCL_REFERENCE_ROOT)
+            set(ROOT "${SGCL_REFERENCE_ROOT}/${NAME}")
+        else()
+            set(ROOT "/usr")
+        endif()
+        set(LIBS "")
+        foreach(L ${ARGN})
+            find_library(SGCL_LIB_${L} NAMES ${L} HINTS "${ROOT}/lib" "${ROOT}/lib64" NO_DEFAULT_PATH)
+            if(NOT SGCL_LIB_${L})
+                set(SGCL_HAVE_${NAME} FALSE PARENT_SCOPE)
+                message(STATUS "SGCL: no ${NAME} at ${ROOT}: the tests and benchmarks against it are skipped")
+                return()
+            endif()
+            list(APPEND LIBS ${SGCL_LIB_${L}})
+        endforeach()
+        if(NOT EXISTS "${ROOT}/include/${HEADER}")
             set(SGCL_HAVE_${NAME} FALSE PARENT_SCOPE)
             message(STATUS "SGCL: no ${NAME} at ${ROOT}: the tests and benchmarks against it are skipped")
             return()
         endif()
-        list(APPEND LIBS ${SGCL_LIB_${L}})
-    endforeach()
-    if(NOT EXISTS "${ROOT}/include/${HEADER}")
-        set(SGCL_HAVE_${NAME} FALSE PARENT_SCOPE)
-        message(STATUS "SGCL: no ${NAME} at ${ROOT}: the tests and benchmarks against it are skipped")
-        return()
-    endif()
-    set(SGCL_HAVE_${NAME} TRUE PARENT_SCOPE)
-    set(SGCL_${NAME}_INCLUDE "${ROOT}/include" PARENT_SCOPE)
-    set(SGCL_${NAME}_LIBS ${LIBS} PARENT_SCOPE)
-endfunction()
-sgcl_find_reference(xxhash xxhash.h xxhash)
-sgcl_find_reference(lz4 lz4frame.h lz4)
-sgcl_find_reference(zstd zstd.h zstd)
-sgcl_find_reference(brotli brotli/encode.h brotlienc brotlidec brotlicommon)
-# Attaches the references found to a test or a benchmark program:
-# SGCL_TEST_<NAME>=1 (or SGCL_BENCH_<NAME>=1) where one was found
-function(sgcl_link_references TARGET PREFIX)
-    foreach(NAME ${ARGN})
-        if(SGCL_HAVE_${NAME})
-            string(TOUPPER ${NAME} UPPER)
-            target_include_directories(${TARGET} PRIVATE ${SGCL_${NAME}_INCLUDE})
-            target_link_libraries(${TARGET} ${SGCL_${NAME}_LIBS})
-            target_compile_definitions(${TARGET} PRIVATE ${PREFIX}_${UPPER}=1)
-        endif()
-    endforeach()
-endfunction()
+        set(SGCL_HAVE_${NAME} TRUE PARENT_SCOPE)
+        set(SGCL_${NAME}_INCLUDE "${ROOT}/include" PARENT_SCOPE)
+        set(SGCL_${NAME}_LIBS ${LIBS} PARENT_SCOPE)
+    endfunction()
+    sgcl_find_reference(xxhash xxhash.h xxhash)
+    sgcl_find_reference(lz4 lz4frame.h lz4)
+    sgcl_find_reference(zstd zstd.h zstd)
+    sgcl_find_reference(brotli brotli/encode.h brotlienc brotlidec brotlicommon)
+    # Attaches the references found to a test or a benchmark program:
+    # SGCL_TEST_<NAME>=1 (or SGCL_BENCH_<NAME>=1) where one was found
+    function(sgcl_link_references TARGET PREFIX)
+        foreach(NAME ${ARGN})
+            if(SGCL_HAVE_${NAME})
+                string(TOUPPER ${NAME} UPPER)
+                target_include_directories(${TARGET} PRIVATE ${SGCL_${NAME}_INCLUDE})
+                target_link_libraries(${TARGET} ${SGCL_${NAME}_LIBS})
+                target_compile_definitions(${TARGET} PRIVATE ${PREFIX}_${UPPER}=1)
+            endif()
+        endforeach()
+    endfunction()
+endif()
 
 if(SGCL_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
@@ -650,8 +702,10 @@ if(SGCL_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests/tools)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/googletest/CMakeLists.txt")
-        set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-        set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        # plain variables, which googletest's option() takes: forced cache
+        # entries would be another project's too, for a googletest of its own
+        set(BUILD_GMOCK OFF)
+        set(INSTALL_GTEST OFF)
         add_subdirectory(external/googletest)
         enable_testing()
         add_subdirectory(tests)

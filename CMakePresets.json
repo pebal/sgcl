@@ -8,7 +8,10 @@
             "description": "The agents' builds: Homebrew clang 23.1.2 (pinned) with the system's libc++, the rules lint plugin in every compile (DESIGN 748, 750, 751); the Ninja generator, under which a source added to or removed from the library compiles that source alone with the library's precompiled header (the Makefile generator writes every source's precompiled-header options into the target's flags.make, so a change of the source list rebuilds the whole target; DESIGN 1285)",
             "generator": "Ninja",
             "toolchainFile": "${sourceDir}/tools/brew_clang.cmake",
-            "cacheVariables": { "SGCL_RULES_LINT_PLUGIN": "ON" }
+            "cacheVariables": {
+                "SGCL_RULES_LINT_PLUGIN": "ON",
+                "SGCL_BUILD_BENCHMARKS": "ON"
+            }
         },
         {
             "name": "apple",
@@ -17,7 +20,8 @@
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "/usr/bin/cc",
                 "CMAKE_CXX_COMPILER": "/usr/bin/c++",
-                "SGCL_RULES_LINT_PLUGIN": "OFF"
+                "SGCL_RULES_LINT_PLUGIN": "OFF",
+                "SGCL_BUILD_BENCHMARKS": "ON"
             }
         },
         {

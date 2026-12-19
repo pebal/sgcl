@@ -71,8 +71,7 @@ runs on the calling thread; a task reads through [spawn_blocking](../../async/sp
 The reading is checked against macOS's own reader (Vision) on 144 scenes of QR codes, 12 for each of twelve kinds of
 distortion (turned, tilted, small, blurred, noisy, low contrast, uneven light, JPEG, on a cylinder, light on dark,
 damaged, among clutter): it reads 135, Vision 141 (2026-10-17), and never a wrong text; the tests hold that and
-each kind's count. It is weaker than Vision under blur (8 of 12 against 11) and damage (7 of 12 against 10); a
-package for the readers' robustness follows.
+each kind's count. It is weaker than Vision under blur (8 of 12 against 11) and damage (7 of 12 against 10).
 
 ## Example
 

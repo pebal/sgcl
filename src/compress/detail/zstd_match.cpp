@@ -23,6 +23,24 @@
 namespace sgcl::inline v1::compress::detail {
     constinit uint32_t ZstdMatcher::rebase_at = uint32_t(1) << 31;
 
+    namespace {
+        // The bits of v in reverse order: one instruction where the compiler
+        // has it (rbit on arm64), six swaps elsewhere (GCC)
+        SGCL_INLINE_HOT constexpr uint64_t reversed_bits(uint64_t v) noexcept {
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_bitreverse64)
+            return __builtin_bitreverse64(v);
+#endif
+#endif
+            v = ((v >> 1) & 0x5555555555555555ull) | ((v & 0x5555555555555555ull) << 1);
+            v = ((v >> 2) & 0x3333333333333333ull) | ((v & 0x3333333333333333ull) << 2);
+            v = ((v >> 4) & 0x0F0F0F0F0F0F0F0Full) | ((v & 0x0F0F0F0F0F0F0F0Full) << 4);
+            v = ((v >> 8) & 0x00FF00FF00FF00FFull) | ((v & 0x00FF00FF00FF00FFull) << 8);
+            v = ((v >> 16) & 0x0000FFFF0000FFFFull) | ((v & 0x0000FFFF0000FFFFull) << 16);
+            return (v >> 32) | (v << 32);
+        }
+    }
+
     void ZstdMatcher::configure(const ZstdParams& p) noexcept {
         _p = p;
         const bool rows = p.strategy >= ZstdStrategy::greedy && p.strategy <= ZstdStrategy::lazy2;
@@ -653,7 +671,7 @@ namespace sgcl::inline v1::compress::detail {
         const unsigned size = 1u << row_log;
         const unsigned newest = (unsigned(_row_head[h >> 8]) - 1u) & (size - 1);
         const uint64_t marked = zstd_tag_mask(_row_tag.get() + first, uint8_t(h), row_log);
-        const uint64_t reversed = __builtin_bitreverse64(marked) >> (64 - size);
+        const uint64_t reversed = reversed_bits(marked) >> (64 - size);
         const unsigned turn = (size - 1 - newest) & (size - 1);
         uint64_t aged = size == 64 ? std::rotr(reversed, int(turn)) : ((reversed >> turn) | (reversed << ((size - turn) & 63))) & ((uint64_t(1) << size) - 1);
         // the candidates gathered first and their bytes fetched, then

@@ -157,6 +157,18 @@ requirement", DESIGN 793):
                   `namespace req` of the headers, a `<module>::mixin::<name>`
                   or a bare `mixin::<name>` with no header
 
+Every page but STYLE.md and those of docs/tools, the account of the engine
+and the two READMEs of the root and of docs/ among them:
+
+  private-reference  a page cites nothing its reader cannot open: the record
+                  of decisions (`DESIGN 12`, `DESIGN.md`), the rule files
+                  (`RULES 3.1`, `MIXINS.md`), their directory `.agent/` or a
+                  package by its number (`package 1576`), in prose, in a
+                  block and across a line break; the sentence gives the fact
+                  itself. A run without an argument and --changed read
+                  docs/garbage_collector, docs/README.md and README.md for
+                  this rule too, and for no other
+
 V1 and V2 are the codes with a baseline, tools/lint_docs_baseline.txt (DESIGN
 981): one row a page and code, tab-separated, for the pages the programs of
 which a package that was open when the codes came has yet to clean; the
@@ -1932,13 +1944,37 @@ def check_family_files(findings, targets):
                                     f'sgcl/{module}/mixin/{name}.h')
 
 
+# The words in capitals are the files' names; `design` and `rules` in small letters are words of a page.
+PRIVATE = re.compile(r'(?<![\w-])(?:DESIGN|RULES|MIXINS)(?![\w-])(?:\.md\b)?(?:\s+\d+(?:\.\d+)*)?'
+                     r'|(?<!\w)\.agent/|\b[Pp]ackages?\s+\d{3,4}\b')
+
+
+def check_private_references(p):
+    """A page cites nothing that the public tree does not hold."""
+    if p.kind in ('tool', 'tools-index') or p.path == os.path.join(ROOT, 'docs', 'STYLE.md'):
+        return
+    text = '\n'.join(p.lines)
+    for m in PRIVATE.finditer(text):
+        cited = ' '.join(m.group(0).split())
+        p.report(text.count('\n', 0, m.start()) + 1, 'private-reference',
+                 f'`{cited}`: a reader cannot open it: the sentence gives the fact itself')
+
+
+def prose_pages():
+    """The pages outside docs/sgcl and docs/tools a run without a page reads for private-reference alone."""
+    paths = [os.path.join(ROOT, 'README.md'), os.path.join(ROOT, 'docs', 'README.md'),
+             *pages([os.path.join(ROOT, 'docs', 'garbage_collector')])]
+    return [p for p in paths if os.path.exists(p)]
+
+
 CHECKS = [check_files, check_enum, check_breadcrumb, check_title, check_html, check_links, check_tables, check_blocks,
           check_includes, check_voids, check_closes, check_sections, check_readme_tables, check_box, check_family_title, check_contract_table,
           check_family_provider, check_family_readme, check_provider_title, check_provider_page, check_provider_readme,
-          check_req_dir, check_from_groups, check_families_line, check_value_page, check_removed_forms]
+          check_req_dir, check_from_groups, check_families_line, check_value_page, check_removed_forms,
+          check_private_references]
 TOOL_CHECKS = [check_files, check_html, check_links, check_tables, check_tool_page]
 PROSE_CHECKS = [check_files, check_html, check_links, check_tables, check_blocks, check_includes, check_voids,
-                check_closes, check_prose_page]
+                check_closes, check_prose_page, check_private_references]
 
 targets_given = False
 
@@ -2019,6 +2055,11 @@ def main(argv):
                       PROSE_CHECKS if p.kind == 'prose' else CHECKS):
             check(p)
         findings += p.findings
+    if not args or args == ['--changed']:
+        for path in prose_pages():
+            p = Page(path)
+            check_private_references(p)
+            findings += p.findings
     check_family_files(findings, [os.path.abspath(t) for t in targets])
     check_box_list(findings)
     if update:

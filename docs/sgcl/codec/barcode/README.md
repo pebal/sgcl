@@ -27,7 +27,7 @@ codes are [qr](../qr/README.md)'s. Go's standard library makes and reads none of
 the symbologies' standards and read back by the system's barcode reader (Vision) and against zint's symbols in the
 tests. On distorted images the module reads less than Vision (670 of 840 scenes against 789, never a wrong text),
 weakest under blur, for PDF417 turned or tilted, for Code 128 on a cylinder and for damaged Aztec and PDF417:
-[read](read.md)'s notes give the figures; a package for the readers' robustness follows.
+[read](read.md)'s notes give the figures.
 
 ## Rules
 

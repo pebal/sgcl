@@ -26,7 +26,7 @@ namespace sgcl::net {
 
 `sgcl::net::dns::query` is a query as a [name_server](dns-name_server/README.md)'s hooks see it, `on_query`'s and
 `on_answer`'s argument: the question, who asked and how. Made only when a hook is set; the hook reads it, it never
-changes the client (a fact of identity is never mapped, DESIGN 534). The name comes lowercased, so that a hook
+changes the client (a fact of identity is never mapped). The name comes lowercased, so that a hook
 compares it as it is, whatever case a resolver randomized the question into (the response echoes the client's
 case).
 

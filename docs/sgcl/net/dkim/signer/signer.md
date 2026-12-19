@@ -15,8 +15,8 @@ signer(const signer& other) noexcept = default;                                /
    (PKCS #8, of RSA or Ed25519) or `RSA PRIVATE KEY` (PKCS #1). The text is read where it lies, during the call, and
    nothing of it is kept: its key's DER is put straight into memory that is zeroed and never managed. It is a file
    read with [crypto::read_secret](../../../crypto/read_secret.md), a buffer, or a text through its `as_span()`.
-   What [from_pem](from_pem.md) refuses is thrown (DESIGN 234: a key the program holds is constructed, input is
-   parsed). The domain and the selector are each a [string_view](../../../core/aliases.md), which every text converts
+   What [from_pem](from_pem.md) refuses is thrown: a key the program holds is constructed, input is parsed.
+   The domain and the selector are each a [string_view](../../../core/aliases.md), which every text converts
    to, read during the call (a `char` array as std reads one, to its NUL): the signer keeps the forms it builds of
    them, the domain in lower case without a dot at its end and the selector in lower case.
 3. The same, the three named in a [fields](../signer-fields.md):

@@ -24,7 +24,7 @@ library's sequences (`v.contains(x)`, `v.sort()`, `v.max()`), `ranges::to<inplac
 for a `T` that is trivially copyable and trivially default constructible it is trivially copyable itself and
 usable in constant expressions.
 
-Always the library's own, never an alias of `std::inplace_vector` (the owner's decision, DESIGN 611): the
+Always the library's own, never an alias of `std::inplace_vector`: the
 standard's leaves the slots past the size as their last element left them. The collector learns which words of a
 managed object's type are pointers by elimination — a word seen holding data is data for good — so a slot that
 held an element's data and later a `tracked_ptr` would never be traced again. For an element that may hold a

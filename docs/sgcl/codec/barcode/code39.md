@@ -41,7 +41,7 @@ A symbol holds at most 100 symbol characters between its start and stop, the che
 among them: 100 capitals, 99 with the check, 50 small letters of full ASCII, 49 with the check. Why this figure: it
 is the longest symbol [read](read.md) reads back from the default [to_image](to_image.md) kept as PNG under the
 default limits, so every symbol the writer makes reads back; the writer's bound and the reader's are one constant.
-Lifting it takes a package of the readers, the two raised together: a reader whose bound was raised to 65 534
+Lifting it takes readers that find such a symbol, and the two raised together: a reader whose bound was raised to 65 534
 characters, given such a symbol drawn with bars of 32 modules, never found it and spent 33 s and 1474 MB a failed
 read (measured 2026-11-06).
 

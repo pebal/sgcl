@@ -25,8 +25,7 @@ a photograph, a scan, a screen — and give each as a `qr` like one made, its me
 [data](data.md), where it was as [corners](corners.md). Go's standard library makes and reads none; the symbols are
 CoreImage's module for module where CoreImage makes the same segments, and read back by macOS's own readers (Vision,
 CoreImage) in the tests. On distorted images the module reads a little less than Vision (135 of 144 scenes against
-141, never a wrong text), weakest under blur and damage: [read](read.md)'s notes give the figures; a package for the
-readers' robustness follows.
+141, never a wrong text), weakest under blur and damage: [read](read.md)'s notes give the figures.
 
 ## Rules
 

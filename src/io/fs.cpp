@@ -24,6 +24,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <climits>   // IWYU pragma: keep (PATH_MAX: <limits.h> declares it on Linux and under GCC, <sys/syslimits.h> here)
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>

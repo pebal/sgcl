@@ -13,7 +13,7 @@ namespace sgcl::io {
 Returns the user's desktop, Qt's `DesktopLocation`: on macOS the system's name of it (`~/Desktop`); elsewhere `XDG_DESKTOP_DIR` of `user-dirs.dirs`, else `~/Desktop`. A `user-dirs.dirs` that cannot be read, one whose read waits on the reactor (a FIFO, a device) where the reactor's thread cannot be made among them, counts as none. The directory is named, not made: it may not exist yet.
 
 In a [simulated run](../sim/README.md), on its thread, the home is the machine's, as
-[home_dir](home_dir.md) answers it there, on every platform (DESIGN 1585), and the environment the machine's.
+[home_dir](home_dir.md) answers it there, on every platform, and the environment the machine's.
 
 ## Parameters
 

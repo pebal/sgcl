@@ -25,7 +25,7 @@ and does not write itself. Go's standard library reads neither.
 ## Rules
 
 - **Through the system's codec.** On macOS the calls go to ImageIO. On other systems every function is
-  `errc::unsupported` (Windows through WIC belongs to the platform step of 1.0.0). An encoder may be missing even on
+  `errc::unsupported` (Windows, through WIC, is not there yet). An encoder may be missing even on
   macOS (some virtual machines): [encode](encode.md) is then `errc::unsupported`, which is why it returns an
   `expected` where PNG's and JPEG's return the bytes.
 - **What it reads.** HEIF and HEIC still images, and AVIF where the system reads it (macOS 13 and later): the first

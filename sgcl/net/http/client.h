@@ -71,7 +71,8 @@ namespace sgcl::inline v1::net::http {
     // https and back, as in Go. With follow_redirects off the 3xx itself is the response (Go's
     // CheckRedirect returning ErrUseLastResponse), its Location unread.
     //
-    // https:// is over TLS 1.3 (net/tls.h): the connection made by
+    // https:// is over TLS 1.3, or TLS 1.2 to a server without 1.3
+    // (net/tls.h): the connection made by
     // net::tls::connect with the `tls` settings (the system's roots), the
     // server name the URL's host (an IP address is checked against the
     // certificate's addresses), port 443 by default. A dial function given

@@ -84,11 +84,11 @@ a `string_slice` of it; what it lacks is the read side.
 
 None. The family is static: a function over it takes the full class, and what it keeps past the call is a
 [string](../string/README.md) or a text slice of the member, which holds the member's owner, never an erased
-object (DESIGN 786).
+object.
 
 ## The form of a function
 
-- A function that keeps text takes the family and the view, the pair of RULES "Text in":
+- A function that keeps text takes the family and the view, two overloads:
   `const req::declares<family::text> auto&` for every member, as it is, and `string_view` for every other text
   (a literal, a pointer, a `std::string`, a `std::string_view`), copied into a `string` on entry. In its body it
   makes a [string](../string/string.md) of the member — a string's own object, a slice of the whole of a string

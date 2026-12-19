@@ -21,7 +21,7 @@ of [journald](../journald/README.md) on Linux. The message and the attributes ar
 public (not `<private>`); the level is the log's type — `debug` as debug, `info` as info, `warn` as the default type,
 `error` and above as error — so the system keeps them as it keeps its own: debug and info in memory unless the subsystem
 is configured otherwise, the rest on disk. The time, the process and the thread are the system's own fields. Elsewhere
-than macOS every record is dropped.
+than macOS, and in a library built by GCC, which lacks clang's builtin for the log's format, every record is dropped.
 
 ## Rules
 

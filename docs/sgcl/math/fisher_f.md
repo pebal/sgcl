@@ -41,7 +41,7 @@ root of that equation in ln u. So in those far tails the quantile, the cdf and t
 `fisher_f(4, 1).sf(1e308)` is 7.5e-155. Not caught: [beta_inc_inv](beta_inc_inv.md)'s root near 1 at a very large
 first shape loses digits, so `isf` far out at a very large df2 can be far off: `fisher_f(2, 1e200).isf(1e-173)` is
 477.6 for 398.35, `fisher_f(2, 1e10).isf(1e-62)` 1.5e-8 relative off, while df2 = 1e100 is right at both; it holds
-until beta_inc_inv's iteration near 1 keeps 1 − u's digits at such a shape (DESIGN 1634). No allocation. `sample` is
+until beta_inc_inv's iteration near 1 keeps 1 − u's digits at such a shape. No allocation. `sample` is
 the ratio of two χ² draws, each over its degrees.
 
 ## Member functions

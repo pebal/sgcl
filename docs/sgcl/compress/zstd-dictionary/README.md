@@ -28,7 +28,7 @@ One is trained from samples by [train](train.md), as `zstd --train` trains it, a
 - A handle: a copy shares the dictionary, which nothing changes once it is read, so any number of threads may
   compress and decompress with it at once.
 - [parse](parse.md) reads bytes and reports a dictionary of zstd's format that is damaged; the constructor from bytes
-  throws instead, for bytes the program trusts (DESIGN 234). Bytes that do not begin with the magic are never
+  throws instead, for bytes the program trusts. Bytes that do not begin with the magic are never
   refused: they are raw content.
 - The default dictionary is none: options holding it compress without a dictionary.
 

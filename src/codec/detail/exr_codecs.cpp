@@ -373,7 +373,7 @@ namespace sgcl::inline v1::codec::detail::openexr {
         uint64_t left = nbits;   // the stream's bits not yet used
         size_t o = 0;
         const uint32_t* const table = _table.data();
-        auto refill = [&]() __attribute__((always_inline)) noexcept {
+        auto refill = [&]() __attribute__((always_inline)) {
             if (end - p >= 4) {
                 bits = bits << 32 | uint64_t(p[0]) << 24 | uint64_t(p[1]) << 16 | uint64_t(p[2]) << 8 | p[3];
                 p += 4;
@@ -385,7 +385,7 @@ namespace sgcl::inline v1::codec::detail::openexr {
                 }
             }
         };
-        auto run_of = [&](int& h) __attribute__((always_inline)) noexcept {
+        auto run_of = [&](int& h) __attribute__((always_inline)) {
             // the 8 bits of a run's count, after the run symbol
             const size_t run = size_t((bits >> (h - 8)) & 0xff);
             h -= 8;

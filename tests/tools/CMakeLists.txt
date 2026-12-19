@@ -91,8 +91,8 @@ endif()
 if(Python3_Interpreter_FOUND)
     add_custom_target(rules_lint_changed
         COMMAND sh -c [[base=$(git merge-base HEAD conservative-stack) || { echo "rules_lint_changed: no merge base of HEAD and conservative-stack" >&2; exit 2; }; exec "$0" -I tools/rules_lint.py --changed "$base" --build "$1"]]
-            ${Python3_EXECUTABLE} ${CMAKE_BINARY_DIR}
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            ${Python3_EXECUTABLE} ${PROJECT_BINARY_DIR}
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
         USES_TERMINAL
         VERBATIM)
 endif()
@@ -106,9 +106,9 @@ endif()
 # Each prints the path of its binary. Not in ALL; without LLVM build.sh says
 # so and exits 77, which fails the target.
 add_custom_target(rules_lint_tool
-    COMMAND sh ${CMAKE_SOURCE_DIR}/tools/rules_lint/build.sh
-    COMMAND sh ${CMAKE_SOURCE_DIR}/tools/rules_lint/build.sh --plugin
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMAND sh ${PROJECT_SOURCE_DIR}/tools/rules_lint/build.sh
+    COMMAND sh ${PROJECT_SOURCE_DIR}/tools/rules_lint/build.sh --plugin
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
     USES_TERMINAL
     VERBATIM)
 
@@ -155,7 +155,7 @@ endif()
 # system's libc++, DESIGN 750). About 20 s. Run alone: ctest -R layout_asserts
 if(Python3_Interpreter_FOUND AND APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_test(NAME layout_asserts_check
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/layout_asserts.py ${CMAKE_SOURCE_DIR} --check
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/layout_asserts.py ${PROJECT_SOURCE_DIR} --check
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(layout_asserts_check PROPERTIES LABELS tools TIMEOUT 600)
 endif()
@@ -174,7 +174,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lint_shared_ptr_test.py)
     set_tests_properties(lint_shared_ptr_test PROPERTIES LABELS tools TIMEOUT 300)
     add_test(NAME lint_shared_ptr
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/lint_shared_ptr.py --root ${CMAKE_SOURCE_DIR} sgcl src tests)
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/lint_shared_ptr.py --root ${PROJECT_SOURCE_DIR} sgcl src tests)
     set_tests_properties(lint_shared_ptr PROPERTIES LABELS tools TIMEOUT 300)
 endif()
 
@@ -219,7 +219,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/overflow_ignorelist_check_test.py)
     set_tests_properties(overflow_ignorelist_check_test PROPERTIES LABELS tools TIMEOUT 300)
     add_test(NAME overflow_ignorelist_form
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/overflow_ignorelist_check.py --list-only)
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/overflow_ignorelist_check.py --list-only)
     set_tests_properties(overflow_ignorelist_form PROPERTIES LABELS tools TIMEOUT 60)
 endif()
 
@@ -279,7 +279,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lint_rules_grep_test.py)
     set_tests_properties(lint_rules_grep_test PROPERTIES LABELS tools TIMEOUT 300)
     add_test(NAME lint_rules_grep
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/lint_rules_grep.py --root ${CMAKE_SOURCE_DIR})
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/lint_rules_grep.py --root ${PROJECT_SOURCE_DIR})
     set_tests_properties(lint_rules_grep PROPERTIES LABELS tools TIMEOUT 300)
 endif()
 
@@ -298,7 +298,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lint_public_text_test.py)
     set_tests_properties(lint_public_text_test PROPERTIES LABELS tools TIMEOUT 300 SKIP_RETURN_CODE 77)
     add_test(NAME lint_public_text
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/lint_public_text.py --root ${CMAKE_SOURCE_DIR})
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/lint_public_text.py --root ${PROJECT_SOURCE_DIR})
     set_tests_properties(lint_public_text PROPERTIES LABELS tools TIMEOUT 300 SKIP_RETURN_CODE 77)
 endif()
 
@@ -368,7 +368,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/include_spelling_test.py)
     set_tests_properties(include_spelling_test PROPERTIES LABELS tools TIMEOUT 300)
     add_test(NAME include_spelling
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/include_spelling.py --root ${CMAKE_SOURCE_DIR})
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/include_spelling.py --root ${PROJECT_SOURCE_DIR})
     set_tests_properties(include_spelling PROPERTIES LABELS tools TIMEOUT 300)
 endif()
 
@@ -424,7 +424,7 @@ if(Python3_Interpreter_FOUND AND APPLE)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/generators_check_test.py)
     set_tests_properties(generators_check_test PROPERTIES LABELS tools TIMEOUT 600)
     add_test(NAME generators_check
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/generators_check.py --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/generators_check.py --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}" --lib $<TARGET_FILE:sgcl>)
     set_tests_properties(generators_check PROPERTIES LABELS tools TIMEOUT 1800)
 endif()
@@ -455,16 +455,16 @@ if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/proof_mutants_test.py --cxx ${CMAKE_CXX_COMPILER})
     set_tests_properties(proof_mutants_test PROPERTIES LABELS tools TIMEOUT 300 SKIP_RETURN_CODE 77)
     add_test(NAME inplace_vector_proof_tie
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_tie.py
-            ${CMAKE_SOURCE_DIR}/tests/containers/proof/inplace_vector.tie --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_tie.py
+            ${PROJECT_SOURCE_DIR}/tests/containers/proof/inplace_vector.tie --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     add_test(NAME inplace_vector_proof_sizes
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_sizes.py
-            ${CMAKE_SOURCE_DIR}/tests/containers/proof/inplace_vector.sizes --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_sizes.py
+            ${PROJECT_SOURCE_DIR}/tests/containers/proof/inplace_vector.sizes --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     add_test(NAME inplace_vector_proof_check
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_check.py
-            ${CMAKE_SOURCE_DIR}/tests/containers/proof/inplace_vector.proof --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_check.py
+            ${PROJECT_SOURCE_DIR}/tests/containers/proof/inplace_vector.proof --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(inplace_vector_proof_tie inplace_vector_proof_sizes inplace_vector_proof_check
         PROPERTIES LABELS tools TIMEOUT 900 SKIP_RETURN_CODE 77)
@@ -485,7 +485,7 @@ endif()
 # ctest -R proof_sizes_exec
 if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_test(NAME proof_sizes_exec
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_sizes_exec.py --seeds 1,2,3 --quiet
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_sizes_exec.py --seeds 1,2,3 --quiet
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     add_test(NAME proof_sizes_exec_test
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/proof_sizes_exec_test.py
@@ -500,13 +500,13 @@ endif()
 if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     foreach(t tie sizes)
         add_test(NAME money_proof_${t}
-            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_${t}.py
-                ${CMAKE_SOURCE_DIR}/tests/math/proof/money.${t} --root ${CMAKE_SOURCE_DIR}
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_${t}.py
+                ${PROJECT_SOURCE_DIR}/tests/math/proof/money.${t} --root ${PROJECT_SOURCE_DIR}
                 --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     endforeach()
     add_test(NAME money_proof_check
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_check.py
-            ${CMAKE_SOURCE_DIR}/tests/math/proof/money.proof --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_check.py
+            ${PROJECT_SOURCE_DIR}/tests/math/proof/money.proof --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(money_proof_tie money_proof_sizes money_proof_check
         PROPERTIES LABELS tools TIMEOUT 900 SKIP_RETURN_CODE 77)
@@ -518,13 +518,13 @@ endif()
 if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     foreach(t tie sizes)
         add_test(NAME decimal_proof_${t}
-            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_${t}.py
-                ${CMAKE_SOURCE_DIR}/tests/math/proof/decimal.${t} --root ${CMAKE_SOURCE_DIR}
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_${t}.py
+                ${PROJECT_SOURCE_DIR}/tests/math/proof/decimal.${t} --root ${PROJECT_SOURCE_DIR}
                 --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     endforeach()
     add_test(NAME decimal_proof_check
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_check.py
-            ${CMAKE_SOURCE_DIR}/tests/math/proof/decimal.proof --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_check.py
+            ${PROJECT_SOURCE_DIR}/tests/math/proof/decimal.proof --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(decimal_proof_tie decimal_proof_sizes decimal_proof_check
         PROPERTIES LABELS tools TIMEOUT 900 SKIP_RETURN_CODE 77)
@@ -606,15 +606,15 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(run_capped_test proof_lean_test PROPERTIES LABELS tools TIMEOUT 300)
     add_test(NAME proof_lean_cases
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/proof_lean_cases.py
-            --work ${CMAKE_BINARY_DIR}/proof_lean_cases --seconds 240)
+            --work ${PROJECT_BINARY_DIR}/proof_lean_cases --seconds 240)
     set_tests_properties(proof_lean_cases PROPERTIES LABELS tools TIMEOUT 1800 SKIP_RETURN_CODE 77
         RESOURCE_LOCK proof_lean TIMEOUT_SIGNAL_NAME SIGTERM)
 endif()
 if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_test(NAME money_proof_lean
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_lean.py check
-            --project ${CMAKE_SOURCE_DIR}/tests/proof_lean --work ${CMAKE_BINARY_DIR}/proof_lean --seconds 240
-            --proof ${CMAKE_SOURCE_DIR}/tests/math/proof/money.proof --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_lean.py check
+            --project ${PROJECT_SOURCE_DIR}/tests/proof_lean --work ${PROJECT_BINARY_DIR}/proof_lean --seconds 240
+            --proof ${PROJECT_SOURCE_DIR}/tests/math/proof/money.proof --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(money_proof_lean PROPERTIES LABELS tools TIMEOUT 600 SKIP_RETURN_CODE 77
         RESOURCE_LOCK proof_lean TIMEOUT_SIGNAL_NAME SIGTERM)
@@ -623,9 +623,9 @@ if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     # the build seat (request 76853, 2026-11-23), its TIMEOUT of 600 s about 9 times that, the lock, caps and skip
     # status money's
     add_test(NAME decimal_proof_lean
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_lean.py check
-            --project ${CMAKE_SOURCE_DIR}/tests/proof_lean --work ${CMAKE_BINARY_DIR}/proof_lean_decimal --seconds 240
-            --proof ${CMAKE_SOURCE_DIR}/tests/math/proof/decimal.proof --root ${CMAKE_SOURCE_DIR}
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_lean.py check
+            --project ${PROJECT_SOURCE_DIR}/tests/proof_lean --work ${PROJECT_BINARY_DIR}/proof_lean_decimal --seconds 240
+            --proof ${PROJECT_SOURCE_DIR}/tests/math/proof/decimal.proof --root ${PROJECT_SOURCE_DIR}
             --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${SGCL_TOOL_CXX_FLAGS}")
     set_tests_properties(decimal_proof_lean PROPERTIES LABELS tools TIMEOUT 600 SKIP_RETURN_CODE 77
         RESOURCE_LOCK proof_lean TIMEOUT_SIGNAL_NAME SIGTERM)
@@ -638,24 +638,24 @@ if(Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             string(APPEND MONEY_ORACLE_CXX_FLAGS " -fsanitize=${SGCL_SANITIZER}")
         endif()
         add_test(NAME money_proof_lean_oracle
-            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_lean.py oracle
-                --project ${CMAKE_SOURCE_DIR}/tests/proof_lean --work ${CMAKE_BINARY_DIR}/proof_lean_oracle
-                --seconds 240 --root ${CMAKE_SOURCE_DIR}
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_lean.py oracle
+                --project ${PROJECT_SOURCE_DIR}/tests/proof_lean --work ${PROJECT_BINARY_DIR}/proof_lean_oracle
+                --seconds 240 --root ${PROJECT_SOURCE_DIR}
                 --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${MONEY_ORACLE_CXX_FLAGS}"
                 "--cxx-defs=$<JOIN:$<TARGET_PROPERTY:sgcl,INTERFACE_COMPILE_DEFINITIONS>, >" --lib $<TARGET_FILE:sgcl>
-                --inputs ${CMAKE_SOURCE_DIR}/tests/proof_lean/oracle/money_inputs.py)
+                --inputs ${PROJECT_SOURCE_DIR}/tests/proof_lean/oracle/money_inputs.py)
         set_tests_properties(money_proof_lean_oracle PROPERTIES LABELS tools TIMEOUT 600 SKIP_RETURN_CODE 77
             RESOURCE_LOCK proof_lean TIMEOUT_SIGNAL_NAME SIGTERM DEPENDS money_proof_lean)
         # decimal_proof_lean_oracle (DESIGN 1574): the same, its C++ side tests/proof_lean/oracle/decimal.cpp
         # (--side) over the lines of decimal_inputs.py, which the same Lean program answers by decimal's models;
         # 43 s through the build seat (request 76853), its TIMEOUT of 600 s about 14 times that
         add_test(NAME decimal_proof_lean_oracle
-            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/proof_lean.py oracle
-                --project ${CMAKE_SOURCE_DIR}/tests/proof_lean --work ${CMAKE_BINARY_DIR}/proof_lean_decimal_oracle
-                --seconds 240 --root ${CMAKE_SOURCE_DIR}
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/tools/proof_lean.py oracle
+                --project ${PROJECT_SOURCE_DIR}/tests/proof_lean --work ${PROJECT_BINARY_DIR}/proof_lean_decimal_oracle
+                --seconds 240 --root ${PROJECT_SOURCE_DIR}
                 --cxx ${CMAKE_CXX_COMPILER} "--cxx-flags=${MONEY_ORACLE_CXX_FLAGS}"
                 "--cxx-defs=$<JOIN:$<TARGET_PROPERTY:sgcl,INTERFACE_COMPILE_DEFINITIONS>, >" --lib $<TARGET_FILE:sgcl>
-                --inputs ${CMAKE_SOURCE_DIR}/tests/proof_lean/oracle/decimal_inputs.py --side oracle/decimal.cpp)
+                --inputs ${PROJECT_SOURCE_DIR}/tests/proof_lean/oracle/decimal_inputs.py --side oracle/decimal.cpp)
         set_tests_properties(decimal_proof_lean_oracle PROPERTIES LABELS tools TIMEOUT 600 SKIP_RETURN_CODE 77
             RESOURCE_LOCK proof_lean TIMEOUT_SIGNAL_NAME SIGTERM DEPENDS decimal_proof_lean)
     endif()
@@ -707,13 +707,13 @@ if(NOT MSVC)
     target_compile_definitions(return_type_control PRIVATE RETURN_TYPE_CONTROL)
     add_test(NAME return_type_falls_off
         COMMAND ${CMAKE_COMMAND} --build . --target return_type_falls_off
-        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        WORKING_DIRECTORY ${PROJECT_BINARY_DIR})
     # clang prints [-Werror,-Wreturn-type], GCC [-Werror=return-type]: either passes
     # (GCC's form untested on this machine, which builds with clang alone)
     set_tests_properties(return_type_falls_off PROPERTIES LABELS tools TIMEOUT 300
         PASS_REGULAR_EXPRESSION "Werror,-Wreturn-type;Werror=return-type")
     add_test(NAME return_type_control
         COMMAND ${CMAKE_COMMAND} --build . --target return_type_control
-        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        WORKING_DIRECTORY ${PROJECT_BINARY_DIR})
     set_tests_properties(return_type_control PROPERTIES LABELS tools TIMEOUT 300)
 endif()

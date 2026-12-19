@@ -43,7 +43,7 @@ None. What its members share is the meaning of the name, not code under it: each
 ## Value
 
 None. The family is static: an error is read where its `expected` is, through its own type, and a program that
-keeps errors of several types keeps their texts (DESIGN 786).
+keeps errors of several types keeps their texts.
 
 ## The form of a function
 

@@ -17,7 +17,8 @@ constexpr bfloat16(std::bfloat16_t value) noexcept;    // (5), where the compile
    infinity; a NaN stays a NaN (quiet, the top of its payload and its sign kept). An integer wider than 53 bits
    and a `long double` wider than `double` are rounded from their own value too.
 3. The value a literal's text names, given as a [string_view](../aliases.md), which every text converts to, as
-   [parse](../parse.md) reads it; a text it refuses throws (DESIGN 234: a literal constructs, input parses).
+   [parse](../parse.md) reads it; a text it refuses throws: a text from outside the program goes
+   through parse, whose error is a value.
 4. Deleted: `bfloat16(nullptr)` does not compile; a null pointer would otherwise reach the text's view.
 5. The standard's value, its bits as they are (only where `__STDCPP_BFLOAT16_T__` is defined).
 

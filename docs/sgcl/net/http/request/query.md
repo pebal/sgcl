@@ -21,7 +21,7 @@ query of a URL is within the limit `first` keeps, so nothing is refused. Every v
    a number in decimal, a bool as `true`, `1`, `false`, `0`, an enumeration by its name, an optional's value (empty:
    none). Nothing waits. What a type's own `from_text` returns is assigned into the field straight after it, with no
    test between them: a `from_text` that empties, moves or frees what holds the field's value (the optional it lies in,
-   through state the program keeps) has its result assigned to a place that is gone, so it must not do it (DESIGN 1511).
+   through state the program keeps) has its result assigned to a place that is gone, so it must not do it.
 3. The query through a [mapper](../../../core/mapper/README.md) of `T`: its writable entries from the parameters of
    their names, through their setters (a refusal is `invalid_value`); a parameter of anything else is passed over.
 

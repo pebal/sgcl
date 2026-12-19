@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>   // IWYU pragma: keep (PATH_MAX: <limits.h> declares it on Linux and under GCC, <sys/syslimits.h> here)
 #include <cstdint>
 #include <cstdlib>
 #include <fcntl.h>

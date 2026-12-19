@@ -16,7 +16,7 @@ Returns the directory the platform names for the configuration of programs, Go's
 directory is named, not made.
 
 In a [simulated run](../sim/README.md), on its thread, the home is the machine's, as
-[home_dir](home_dir.md) answers it there, on every platform (DESIGN 1585), and the environment the machine's.
+[home_dir](home_dir.md) answers it there, on every platform, and the environment the machine's.
 
 ## Parameters
 

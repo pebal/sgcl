@@ -24,7 +24,7 @@ tree's own for it.
 
 | Member | Description |
 |---|---|
-| `user` | the SSH session's user, as it authenticated; never mapped by the library (DESIGN 534) |
+| `user` | the SSH session's user, as it authenticated; never mapped by the library |
 | `op` | the operation ([io::fs_op](../../io/fs_op.md)): `stat`, `read_dir`, `read`, `write`, `create`, `mkdir`, `remove`, `rename_from` and `rename_to` (a rename is asked for both names), `set_info`, `symlink`, `read_link`, `link` |
 | `name` | the client's path as a valid name of the tree (`.` for the root), cleaned as text against the home (a `..` takes the element before it); or, asked again, the name a link on its way led to |
 

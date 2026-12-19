@@ -47,7 +47,7 @@ type, as [mapper_view](../mapper_view/README.md) and [mapper](../mapper/README.m
   or `from_text` returning `nullopt` is `type_mismatch` at the place of the value. A type with either door is
   read and written through it, its `describe` aside. What either returns is assigned into the value's place straight
   after it, with no test between them, so neither may empty, move or free what holds that place (an optional the value
-  lies in, a vector's element above it, through state the program keeps): the place would be gone (DESIGN 1511).
+  lies in, a vector's element above it, through state the program keeps): the place would be gone.
 - **A hash map and a hash set are written sorted**, by the text of the key or of the element, as Go sorts the
   keys of a map: the text of a value does not depend on the hash of its keys. [json::style](../../encoding/json-style.md)
   `::sort_keys = false` keeps their own order. A sorted or an ordered container is written in its order.

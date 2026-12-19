@@ -14,7 +14,7 @@ namespace sgcl::io::family {
 The family of the files read at a position the call gives: whatever has `read_at(buffer, offset)`, which reads at
 most the buffer from the offset, 0 at the end, with the file's own position untouched, as `pread` reads, and
 `stream_size()`, the size of the file, and declares the family in one line. It is Go's `io.ReaderAt` with the
-size beside it (DESIGN 732): what opens a ZIP, a 7z or a compound file from any source needs the size as much as
+size beside it: what opens a ZIP, a 7z or a compound file from any source needs the size as much as
 the reads, and a file that is read at positions knows it. Its members are a [file](../file/README.md) (`pread` of
 the descriptor, the size by `fstat`), an [fs_file](../fs_file/README.md) (a read of the tree, the tree's stat), a
 [net::sftp::file](../../net/sftp/file/README.md) (a request to the server) and every class of the program that

@@ -104,8 +104,7 @@ ChaCha20's.
 
 A call into a buffer made once costs, on an Apple M2 Ultra under a load of 9 to 10: 32 bytes 19.7 ns, 1025 bytes
 131 ns, 4096 bytes 375 ns, 64 KiB 5.4 µs, the last three on the AES instructions. [Benchmarks](../benchmarks.md#random)
-holds the 32-byte request against OpenSSL's `RAND_bytes`; the rows of the larger requests come with the next run of its
-tables.
+holds the 32-byte request against OpenSSL's `RAND_bytes`.
 
 ## Member functions
 

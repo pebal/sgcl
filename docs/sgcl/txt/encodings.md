@@ -12,7 +12,7 @@
 
 The multi byte encodings of the WHATWG's Encoding Standard — Shift_JIS, EUC-JP, ISO-2022-JP, GBK, gb18030, Big5 and
 EUC-KR, what a browser must read and what older Japanese, Chinese and Korean files, pages and mail still arrive in —
-are values of [encoding](encoding.md) like the others, and their tables are optional headers (DESIGN 538): a
+are values of [encoding](encoding.md) like the others, and their tables are optional headers: a
 program pays for the ones it includes. The decoders and the encoders are the standard's, written from it: a byte
 that cannot continue a sequence is read again where the standard says so (Shift_JIS `81 20` is `U+FFFD` and a
 space; in ISO-2022-JP's two byte mode it is not: `46 0A` is one `U+FFFD`), gb18030 has its four byte

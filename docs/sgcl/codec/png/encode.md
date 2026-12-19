@@ -40,10 +40,8 @@ Nothing is interlaced.
   unfiltered.
 - **Compression.** The rows go through one zlib stream with DEFLATE's filtered strategy at `o.level`, 7 unless
   asked: the first of DEFLATE's chain levels, which the filtered strategy is for; levels 1 to 6 are a faster
-  encoder that gains nothing from it ([level](../../compress/level/README.md)). At the default level the rows of
-  a photograph on one small image take 26 to 52 % longer than before DEFLATE's chain levels were rewritten
-  (DESIGN 1172), their output 0.7 to 1.2 % smaller; drawn images take 20 to 50 % less time and come out up to 8.6 %
-  smaller. The stream is cut into IDAT chunks of 64 KB.
+  encoder that gains nothing from it ([level](../../compress/level/README.md)). The stream is cut
+  into IDAT chunks of 64 KB.
 - **Metadata.** The image's EXIF and ICC profile become eXIf and iCCP. A chunk holds at most 2^31 − 1 bytes: an EXIF
   block, or a compressed profile with its name, past that is left out and the image written without it, as
   [jpeg::encode](../jpeg/encode.md) leaves out what a segment does not hold. A profile whose header names a color

@@ -22,7 +22,7 @@ keeps one.
 
 What a type's own `from_text` returns is assigned into the entry's place straight after it, with no test between them:
 a `from_text` that empties, moves or frees what holds that place (the optional the value lies in, the object itself,
-through state the program keeps) has its result assigned to a place that is gone, so it must not do it (DESIGN 1511).
+through state the program keeps) has its result assigned to a place that is gone, so it must not do it.
 
 ## Parameters
 

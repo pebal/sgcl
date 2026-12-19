@@ -15,9 +15,9 @@ with the [operation](fs_op.md) it is taken for, and the hook's [decision](../cor
 happens. `allow()` passes the name as it is; `deny(reason)` refuses the call with `EACCES`, the reason in the error's
 path; `replace(name)` gives the base another name, which is checked as a valid name again (an invalid one is
 [errc::invalid_path](errc.md), never used). It is the per-user mapping of a file server — each user's names under
-`home/<user>`, a shared area read but not written — and the authorization of each operation, in one function, as
-DESIGN 534 orders them: the mapping first, then what it maps to. The library never maps a name by itself: a hook that
-allows everything is the base as it is.
+`home/<user>`, a shared area read but not written — and the authorization of each operation, in one function: the
+mapping first, then whether the operation is allowed on what it maps to. The library never maps a name by itself: a
+hook that allows everything is the base as it is.
 
 The hook runs once for each name of a call (both names of a rename, `rename_from` and `rename_to`; both of a link),
 never on its own result; [close](fs/close.md) takes no name and closes the base without the hook. A hook that throws

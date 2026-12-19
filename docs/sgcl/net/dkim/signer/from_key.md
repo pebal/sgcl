@@ -26,7 +26,7 @@ signer in its options signs there): the token's session signs one request at a t
 queue on its lock, each holding its worker, and every other task queued on those workers waits with them; mail sent
 faster than the token signs (2 to 10 a second for a card) can hold every worker and stall the program's runtime. A
 server signs much mail with an HSM or a key of the module for that; what would lift it is a signature made on the
-blocking pool with the worker given back meanwhile (a later package).
+blocking pool with the worker given back meanwhile.
 [record](record.md) is made of the token's public half, and [private_key_pem](private_key_pem.md) is
 `std::logic_error`, since a token's key is not exported.
 

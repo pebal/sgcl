@@ -14,8 +14,8 @@ namespace sgcl::io::family {
 The family of the streams with a position: whatever has `seek(offset, from)`, which moves the position and returns
 where it is, counted from the first byte, and `stream_size()`, the size of the stream with the position kept, and
 declares the family in one line. It is Go's `io.Seeker` with the size beside it, which Go keeps apart
-(`zip.NewReader(r, size)`): what opens an archive from any source needs both, so the contract carries both
-(DESIGN 722, 732). Its members are a [file](../file/README.md), a [buffer](../buffer/README.md), a
+(`zip.NewReader(r, size)`): what opens an archive from any source needs both, so the contract carries both.
+Its members are a [file](../file/README.md), a [buffer](../buffer/README.md), a
 [net::sftp::file](../../net/sftp/file/README.md) and every class of the program that declares it.
 
 The family has no value of its own: no function of the library takes "any seeker" as a value. With

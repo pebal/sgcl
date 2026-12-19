@@ -17,8 +17,8 @@ money(money&& other) noexcept;                                          // (7)
 2. `amount` of `c`, as it is: an amount with more digits than the currency's is kept (a unit price of 0.005 USD).
 3. `minor_units` of `c` at its digits: `money(1250, PLN, std::in_place)` is 12.50 PLN, `money(1250, JPY,
    std::in_place)` is 1250 JPY.
-4. A literal of the program: [parse](parse.md)'s value. A text that is not an amount is a mistake of the program
-   (DESIGN 234); a text that came with data goes through [parse](parse.md).
+4. A literal of the program: [parse](parse.md)'s value. A text that is not an amount is a mistake of the program;
+   a text that came with data goes through [parse](parse.md).
 5. Deleted: `money(nullptr)` and `money(0)` do not compile; a null pointer, which a literal `0` also is, would
    otherwise reach the text's view.
 6. A copy: the amount's decimal is shared, as a decimal's copy shares it.

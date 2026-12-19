@@ -14,6 +14,7 @@
 # not counted).
 #
 #   benchmarks/net/http_load/run_proxy.sh [build-dir=build-release]
+#   (the build directory configured with -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON)
 #   SIDES="sgcl go" WORKERS=4 CONNS="1 64" DURATION=5s PAIRS=3
 #   REQUEST="-path /stream?size=1048576&parts=16": streaming through the
 #   proxy (the case's name gets TAG=stream); default GET / (hello, world)

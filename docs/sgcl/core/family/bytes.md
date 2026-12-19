@@ -60,7 +60,7 @@ on the contract:
 ## Value
 
 None. The family is static: a function over it takes the full class, and what it keeps past the call is a
-`slice<const byte>` of the member, which holds the member's owner, never an erased object (DESIGN 786).
+`slice<const byte>` of the member, which holds the member's owner, never an erased object.
 
 ## The form of a function
 

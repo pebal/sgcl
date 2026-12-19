@@ -62,7 +62,7 @@ by calls, a list's, a set's and a map's elements by value, kept as places and co
 later one that erases the earlier ones leaves them read from erased places. There a list or a set of the program's own
 whose iterator gives its elements by value (a temporary at each step, gone when the step ends) is counted from copies
 core makes of its elements by their copy constructor, held to the end of the call, one block a range; one whose elements
-cannot be copied ends the call there with `std::logic_error` (DESIGN 1624). Nor has an element a place to keep there in
+cannot be copied ends the call there with `std::logic_error`. Nor has an element a place to keep there in
 a map of the program's own whose iterator gives its entries by value, or in any container of the program's own whose
 iterator gives a reference to what it holds itself ([field_list](../../core/field_list/README.md#rules) says what its
 references may lead to).
@@ -77,7 +77,7 @@ writing that follows reads the elements by their indexes again, and a change the
 not caught there. Nor is a container of the program's own (a sequence, a set or a map)
 whose `begin()` or `end()` moves or destroys what the writing
 stands in (grows the vector it lies in): the writing goes on inside the destroyed container, and the behaviour is
-undefined (DESIGN 1624).
+undefined.
 
 1. By the default views of the types.
 2. Every `T` the value reaches through `view` ([mapper_view](../../core/mapper_view/README.md)): a map of the view's
@@ -116,8 +116,8 @@ that is a function and gives a value whose writing runs the program's code (a re
 has that value written from a copy the writing holds, a copy of the value made at each call. A map of the library's node
 containers (the hashed, sorted and ordered maps and their multi forms, a class of the program's derived from one) whose
 keys are strings, integers, booleans or text types, and whose entries run the program's code (a value's getter, value
-form, `to_json` or `to_text`, or a key's `to_text`), is written holding the node of every entry from the start (DESIGN
-1558): an entry that code erases meanwhile is passed over, its key and value never read, and one it adds is not written;
+form, `to_json` or `to_text`, or a key's `to_text`), is written holding the node of every entry from the start:
+an entry that code erases meanwhile is passed over, its key and value never read, and one it adds is not written;
 each key is written from a copy made while its entry is there, so code that erases the entry or gives its node another
 key frees nothing the writing reads; and the entry being written is found again by its node after each such call and
 once more after the entry is written: erased while it is written, its value's last getter included, it is gone, and the
@@ -127,13 +127,13 @@ level of held maps, sets and lists open inside one another (the walk's state, tw
 set's and a
 list's of the library's node containers (a list, a forward_list, the sorted, hashed and ordered sets and their multi
 forms, a class of the program's derived from one) whose elements' writing runs the program's code are written the same
-way, holding the node of every element from the start (package 1576): an element that code erases meanwhile is passed
+way, holding the node of every element from the start: an element that code erases meanwhile is passed
 over, one it adds is not written, the element being written, erased by its own code, throws `std::logic_error`, and the
 array's head, written with the count the container had, is made the count of the elements written (24 bytes an element
 on the same block). Such a set or list moved by a copy (a vector it lies in grown by copying its items) while it is
 written throws `std::logic_error`, its last element's code included: nothing of the copy is taken for what was written,
-by its position neither, since the code may have erased or added elements before it moved the container (package
-1576). Another sequence's elements (a range of the program's own, a class of the program's derived from a
+by its position neither, since the code may have erased or added elements before it moved the container.
+Another sequence's elements (a range of the program's own, a class of the program's derived from a
 vector, a concurrent or a weak container's among them), a set's or a list's whose elements run none of the program's
 code, and a map's that is not held (a map of the program's own, a flat map, a map whose keys have a JSON of their own,
 or one whose entries run none of the program's code), are written inside the container's own iteration, which alone
@@ -141,12 +141,12 @@ keeps an element another actor may erase meanwhile, the head made the count writ
 ones) whose elements' writing runs the program's code (a view of the call in force over their type, or over a type inside an optional, a pair, a tuple, an array or a vector
 of them, which the writing looks for through the first element, at most 8 levels and 64 parts deep, copying past that: its getters) are written from copies of the elements made first, by core's walk, which runs none of the program's code; the
 program's code then runs on the copies, with no iteration of std's open, and sees what the container held when the
-writing began, whatever it does to the container meanwhile (DESIGN 1564). Texts, numbers, booleans and enums are
+writing began, whatever it does to the container meanwhile. Texts, numbers, booleans and enums are
 gathered into plain buffers of the call and given through one scratch element filled again for each element (a getter
 must not keep the address of its argument past its return); the composite plain kinds are copied whole
 ([json::stringify](../json/stringify.md) gives the costs). A map of std's whose values' writing runs the program's code
-is copied first the same way, its keys' texts beside its values (package 1576; core's found form before, which found
-each entry again by its key), and written from the copies in its own order (a hash map's put in the order of its keys'
+is copied first the same way, its keys' texts beside its values,
+and written from the copies in its own order (a hash map's put in the order of its keys'
 texts, as every hash map's): an entry that code erases meanwhile is written as it stood, one it adds is not written.
 The graph tools
 ([debug_string](../debug_string.md), [diff_fields](../diff_fields.md)) take the same decision and the same copies. A
@@ -159,8 +159,8 @@ the element of a vector it lies in being moved by the vector's growth: the writi
 after each such element. A held map, set or list that moved with its nodes (its move) is written on from where it lies;
 one moved by a copy (a vector it lies in grown, its items copied, the old nodes destroyed with the old container)
 throws `std::logic_error`, its last entry's or element's code included: once the program's code may have added or
-erased entries before it moved the container, which entries of the copy were written cannot be told (DESIGN 1514; a
-set or a list since package 1576). Where any other container
+erased entries before it moved the container, which entries of the copy were written cannot be told.
+Where any other container
 moved, the writing finds each element it has open by its position in the container and writes the rest from the
 container where it now lies, past the elements written, only for a container whose iteration runs none of the program's
 code: one of the library's own, told by its template's name from a closed list (`list`, `forward_list`, the flat maps,
@@ -188,7 +188,7 @@ map that is not held (a map of the program's own, a flat map, a map whose keys h
 that element itself (the container's iteration does not keep the element it stands on), and a getter that is a function returning a reference into its object, of a value that cannot
 be copied, when the program's code below it moves the object (a reference cannot be told from a value, and such a value
 cannot be held as a copy). Each reads a destroyed element. They hold until core's iteration and its getters give the
-writing a way to find such an element again (DESIGN 1510); until then a program's getter must not do either.
+writing a way to find such an element again; until then a program's getter must not do either.
 
 ## Parameters
 
@@ -223,7 +223,7 @@ while its value is written, and keeps the way to each level, about 195 bytes for
 program's own and a class of the program's derived from a vector among them) are written inside the container's own
 iteration (a map held entry by entry, above, in its held walk), by calls, a level of about 230 bytes of the thread's
 stack through a list or a sequence made apart; through a held map about 1.2 KB a record, its map and the pointer to it,
-the held walk's state among them (1.0 KB before it, DESIGN 1558): 50 such records take 61 KB, and a thread of 128 KB
+the held walk's state among them: 50 such records take 61 KB, and a thread of 128 KB
 writes 81, refusing the deeper ones; about 0.8 KB a record and a range of the program's own: 40 such records take 32 KB,
 and 200 are refused on a thread of 128 KB.
 

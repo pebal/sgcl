@@ -205,5 +205,5 @@ not a URL without a base
 - [txt::idna](../../txt/idna/README.md) and [txt::percent](../../txt/percent/README.md): the host's IDNA and the escaping, which a URL
   uses with the standard's profile and sets
 - [http](../http/README.md): where a `url` is sent; [http::request](../http/request/README.md) parses its URL with this parser
-- `tools/url_oracle.go` (the oracle: `go run tools/url_oracle.go ~/Programming/oracles/wpt-url >
-  tests/net/url_oracle.h`, from the web platform tests' `url/resources`), `tests/net/url.cpp`
+- `tools/url_oracle.go` (the oracle: `go run tools/url_oracle.go DIR >
+  tests/net/url_oracle.h`, `DIR` holding the files of the web platform tests' `url/resources`), `tests/net/url.cpp`

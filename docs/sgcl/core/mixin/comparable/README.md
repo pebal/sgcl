@@ -46,7 +46,7 @@ wins over the provider's. A container whose iteration order is no value does not
 
   A type that holds a container of itself declares its comparison with an explicit category because the
   category of the container's `<=>` is taken from the type, not from a body that would have to call it. GCC
-  refuses such a type today, the constraint on the element depending on itself; the platform matrix will say.
+  refuses such a type today, the constraint on the element depending on itself.
 - **The class's own operator wins.** The operators are templates of the class's own type, deduced from both
   sides and required to be `D` itself, so a non-template `==` or `<=>` the class defines is the better candidate
   by overload resolution: `immutable::vector`'s `==` with its same-trie shortcut runs beside this provider's

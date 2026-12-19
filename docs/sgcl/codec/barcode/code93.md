@@ -36,9 +36,10 @@ None.
 A symbol holds at most 118 values of data, 120 with the check characters C and K: 118 capitals or digits, 59
 characters outside Code 39's set, each a shift and a letter. Why this figure: it is the longest symbol
 [read](read.md) reads back from the default [to_image](to_image.md) kept as PNG under the default limits, so every
-symbol the writer makes reads back; the writer's bound and the reader's are one constant. Lifting it takes a package
-of the readers, the two raised together: a reader whose bound was raised to 65 534 characters, given such a symbol
-drawn with bars of 32 modules, never found it and spent 19 s and 619 MB a failed read (measured 2026-11-06).
+symbol the writer makes reads back; the writer's bound and the reader's are one constant. Lifting it takes
+readers that find such a symbol, and the two raised together: a reader whose bound was raised to 65 534 characters,
+given such a symbol drawn with bars of 32 modules, never found it and spent 19 s and 619 MB a failed read (measured
+2026-11-06).
 
 What a symbol holds, its modules (a byte a module), its text and its data, lies in managed memory, the modules at
 their exact count: 1688 bytes at most at the bound (full ASCII; the blocks the managed heap gives, measured in a

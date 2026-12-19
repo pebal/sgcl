@@ -8,9 +8,10 @@ async::task<expected<void, io::error>> async_serve_tls(const string& address,   
                                                        const net::tls::config& c) const noexcept;
 ```
 
-Listens over TLS 1.3 on `address` with the config `c` and serves until [shutdown](shutdown.md) or [close](close.md),
-Go's `ListenAndServeTLS`: [serve](serve.md) of a listener of [tls::listen](../../tls/listen.md), with the certificate
-and key of the [identities](../../tls/identity/README.md) in `c.identities`.
+Listens over TLS on `address` with the config `c` (TLS 1.3, and 1.2 from a client without 1.3 unless `c.min_version`
+is `tls13`) and serves until [shutdown](shutdown.md) or [close](close.md), Go's `ListenAndServeTLS`:
+[serve](serve.md) of a listener of [tls::listen](../../tls/listen.md), with the certificate and key of the
+[identities](../../tls/identity/README.md) in `c.identities`.
 
 The config's ALPN list is completed as Go completes `NextProtos`: `"h2"` added at the end when the server's `http2`
 is on and the list has none (taken out when it is off), `"http/1.1"` added when missing, the protocols already there

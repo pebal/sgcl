@@ -11,7 +11,7 @@ authentication_results(std::nullptr_t) = delete;            // (4)
 ```
 
 1. No receiver and no results.
-2. The value a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown (DESIGN 234). The value is
+2. The value a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown. The value is
    given as a [string_view](../../../core/aliases.md), which every text converts to: a string or a piece of one, a
    `std::string`, a `char*` or a `const char*` up to its NUL. It is read where it lies and not kept: the fields hold
    copies of its parts.

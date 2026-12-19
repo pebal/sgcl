@@ -25,8 +25,8 @@ proto3's JSON mapping.
    with `invalid_argument`, "messages nested too deep for the thread's stack (in a set, a map or a list, written by
    calls)", where the stack runs low under them; a hashed map's members come in the order of their keys, put in it
    after the map's walk. A set, a list and a map of the library's node containers whose elements or entries run the
-   program's code are walked by the held nodes of their elements, never by their own iteration (DESIGN 1558; package
-   1576): an element erased before the walk reaches it is passed over, one added is not written, and an element
+   program's code are walked by the held nodes of their elements, never by their own iteration:
+   an element erased before the walk reaches it is passed over, one added is not written, and an element
    erased while it is written, its last getter's code included, or the container moved by a copy (a vector it lies in
    grown by copying its items) while it is written, its last element's code included, ends the call in
    `std::logic_error`. A map of std's whose values run the program's code is copied first, its
@@ -45,7 +45,7 @@ proto3's JSON mapping.
    them ([How it works](README.md#how-it-works)). So is a container of the program's own (a sequence, a set or a map)
    whose `begin()` or `end()`
    moves or destroys what the writing stands in (grows the vector it lies in): the writing goes on inside the
-   destroyed container, and the behaviour is undefined (DESIGN 1624).
+   destroyed container, and the behaviour is undefined.
 2. And back: a field by its lowerCamelCase name or its own, but not by both; a number as a number or as a string of
    one, a `float` field's within the range of a `float`; an enum by its name or its number (an unsigned type's up to its maximum); bytes in standard or URL
    base64, padded or not; `null` for the default. Messages go 100 deep inside the outer one at most. A list's

@@ -112,10 +112,15 @@ cmake -S sgcl -B build -DSGCL_DEFINITIONS="SGCL_GENERATIONAL=0;SGCL_SWEEP_THREAD
 ```
 
 ```cmake
-set(SGCL_DEFINITIONS "SGCL_GENERATIONAL=0;SGCL_MARK_OBJECT_THRESHOLD=262144" CACHE STRING "" FORCE)   # before add_subdirectory(sgcl)
+set(SGCL_DEFINITIONS "SGCL_GENERATIONAL=0;SGCL_MARK_OBJECT_THRESHOLD=262144")   # before add_subdirectory(sgcl)
 add_subdirectory(sgcl)
 target_link_libraries(app PRIVATE sgcl)
 ```
+
+A variable a project sets so before `add_subdirectory(sgcl)` holds for every option of the library, over a value
+in the build directory's cache (a `-D` of the command line). A project that leaves the choice to the command line sets
+nothing. The two paths of the benchmarks' references, `SGCL_IMMER_INCLUDE` and `SGCL_CODEC_LIBS_ROOT`, are no options of
+the library: they are given with `-D`.
 
 Without CMake, a tunable is a `-D` on the command line of the library's sources (`src/`), and a setting of the
 tag a `-D` on the command line of every source of the library and of the program. A `#define` before the first
@@ -178,16 +183,39 @@ way round. Under clang and GCC the library's own targets compile with `-Werror=r
 off its end without a value stops their build; the option stays in the library's directory and does not reach the
 program's targets.
 
-The option `SGCL_LIBRARY_PCH` compiles the library's sources with a precompiled header of `<sgcl/core.h>` and the
-std headers most of them include. It is on when sgcl is built as a project of its own and off when a program adds
-it with `add_subdirectory`, where `set(SGCL_LIBRARY_PCH ON CACHE BOOL "" FORCE)` before `add_subdirectory(sgcl)`
-turns it on. It changes the time of the library's compile and nothing a program can observe: over the library's 789
-units, compiled 24 at a time by Homebrew's clang 23.1.2 in Release, 26 % less CPU, for a header of about 40 MB per
-library target. Under CMake's Makefile generator a source added to or removed from the library then compiles every
-source of the library again, since the generator writes each source's options for the header into one file of the
-target that every object depends on; under Ninja it compiles that source alone. A change of a header the
-precompiled header holds (`<sgcl/core.h>` and the headers it includes) compiles every source again under either
-generator.
+A project that adds the library so gets the library alone. `SGCL_BUILD_TESTS` is on by default only where the tree is
+configured by itself, `SGCL_BUILD_BENCHMARKS` nowhere; in another project nothing of either is built, and neither
+googletest nor a library the tests compare with is looked for. In the library's own tree
+`cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DSGCL_BUILD_BENCHMARKS=ON` configures the benchmarks too, and
+what they alone compare with is looked for only then. The library puts no flag, definition or language standard
+on the project's own directory: what a program needs comes with `target_link_libraries`, in a project configured with
+`SGCL_SANITIZER` (`address`, `address,undefined`, `thread`) the sanitizer's flags too. To its programs the library's
+headers are system headers, whichever of the two ways it comes: the compiler gives the warnings of the program's own
+sources alone. A project with sanitizer flags of its own gives them in `CMAKE_CXX_FLAGS` or before
+`add_subdirectory(sgcl)`, so that the library is compiled with them, and beside the address sanitizer under clang
+`-fsanitize-address-use-after-return=never`: the collector scans the real stack for roots.
+
+`cmake --install build --prefix <dir>` installs the library, its headers and its licences, from a project that adds
+it too. A program of the installed library, configured with `-DCMAKE_PREFIX_PATH=<dir>`, finds it there; the library
+has no version number yet, so a version given to `find_package` finds nothing:
+
+```cmake
+find_package(SGCL REQUIRED)
+target_link_libraries(app PRIVATE SGCL::sgcl)
+```
+
+A program links `SGCL::sgcl` alone. The CMake function `sgcl_embed_files` ([embedded_fs](../io/embedded_fs.md)) and the
+simulation's variant, `sgcl::sim`, are not installed: they come with `add_subdirectory(sgcl)`.
+
+The option `SGCL_LIBRARY_PCH` compiles the library's sources with a precompiled header of `<sgcl/core.h>` and the std
+headers most of them include. It is on when sgcl is built as a project of its own and off when a program adds it with
+`add_subdirectory`, where `set(SGCL_LIBRARY_PCH ON)` before `add_subdirectory(sgcl)` turns it on. It changes the time of
+the library's compile and nothing a program can observe: over the library's 789 units, compiled 24 at a time by
+Homebrew's clang 23.1.2 in Release, 26 % less CPU, for a header of about 40 MB per library target. Under CMake's
+Makefile generator a source added to or removed from the library then compiles every source of the library again, since
+the generator writes each source's options for the header into one file of the target that every object depends on;
+under Ninja it compiles that source alone. A change of a header the precompiled header holds (`<sgcl/core.h>` and the
+headers it includes) compiles every source again under either generator.
 
 The optional headers — the dictionaries, the multi byte encodings and the CJK collations of txt
 ([dictionaries](../txt/dictionaries.md), [encodings](../txt/encodings.md), [collation](../txt/collation.md)) and
@@ -249,7 +277,7 @@ What the library throws is caught by the program's `catch` by type: `bad_expecte
 the modules (`io::error`, `encoding::error`, `txt::stencil_error`, the `errc` enumerations, ...) have default type
 visibility, which gives their typeinfo and vtable, not their functions, to every image (a type hidden in the library
 would have a typeinfo of its own there, another type to the program). It costs nothing on a path that does not
-throw (a managed copy of an error reads its type record through the GOT; DESIGN 580).
+throw (a managed copy of an error reads its type record through the GOT).
 
 Turn the option off for a shared library of the program's own (not `sgcl`) that links the static `sgcl` and has an
 API of its own: with hidden visibility, its own symbols are not exported either. Such a library is the only image of
@@ -257,20 +285,28 @@ its process that uses sgcl; when the program uses sgcl as well, both link the sh
 ([One engine per process](#one-engine-per-process)).
 
 ```cmake
-set(SGCL_HIDDEN_VISIBILITY OFF CACHE BOOL "" FORCE)   # before add_subdirectory(sgcl)
+set(SGCL_HIDDEN_VISIBILITY OFF)   # before add_subdirectory(sgcl)
 add_subdirectory(sgcl)
 target_link_libraries(app PRIVATE sgcl)
 ```
 
-Without CMake, the library is built from `src/` and the program links it, with the same flags in a Release build;
-a program that includes an optional header (`sgcl/txt/dictionaries/`, `sgcl/txt/encodings/`,
+Without CMake, the library is every `.cpp` of `src/` compiled with the tree's root on the include path, but those of
+`src/sim/` (the simulation variant's) and the units of the optional headers (`src/txt/dictionaries/`,
+`src/txt/encodings/`, `src/txt/collation/`, `src/time/tzdata.cpp`, `src/time/detail/tzdata_tables.cpp`), which are an
+archive of their own, `libsgcl_tables.a`. The program is compiled with the same root on its path and the same flags in
+a Release build, and links the library, here the one CMake built of the tree `sgcl` in `build/`; a program that includes an optional header (`sgcl/txt/dictionaries/`, `sgcl/txt/encodings/`,
 `sgcl/txt/collation/`, `sgcl/time/tzdata.h`) links `build/libsgcl_tables.a` too, before `build/libsgcl.a`, since
 its objects call the library and GNU ld reads each archive once, in order:
 
 ```sh
-clang++ -std=c++20 -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -Wl,-x -Wl,-dead_strip \
-    app.cpp build/libsgcl_tables.a build/libsgcl.a -o app
+clang++ -std=c++20 -O3 -DNDEBUG -fvisibility=hidden -fvisibility-inlines-hidden -I sgcl app.cpp \
+    build/libsgcl_tables.a build/libsgcl.a -framework ImageIO -framework CoreGraphics -framework CoreFoundation \
+    -framework Accelerate -framework Security -framework CoreServices -framework Foundation \
+    -Wl,-x -Wl,-dead_strip -o app
 ```
+
+The frameworks and `-dead_strip` are for Apple's systems; elsewhere `-pthread` and `-Wl,--gc-sections` stand in their
+place.
 
 ## Member objects
 

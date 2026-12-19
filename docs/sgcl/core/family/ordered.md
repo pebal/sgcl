@@ -48,7 +48,7 @@ member derives it for the shared code and keeps the line that declares the famil
 ## Value
 
 None. The family is static: its operations are called per element, and nothing keeps a range of an erased type
-past the call (DESIGN 786).
+past the call.
 
 ## The form of a function
 

@@ -77,8 +77,8 @@ namespace sgcl::inline v1::slog {
     // error — so that the system keeps them as it keeps its own (debug and
     // info in memory unless configured, the rest on disk). The time, the
     // process and the thread are the system's own fields. Elsewhere than
-    // macOS every record is dropped. A handle of one word; the copies share
-    // the log
+    // macOS, and in a library GCC built, every record is dropped. A handle of
+    // one word; the copies share the log
     class os_log_handler {
     public:
         using families = sgcl::families<family::handler>;

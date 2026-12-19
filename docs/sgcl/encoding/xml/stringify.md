@@ -31,14 +31,14 @@ inside an optional, a pair, a tuple, an array or a vector of them, looked for th
 written from copies of the elements made first, by core's walk, which runs none of the program's code: that
 code then sees what the container held when the writing began, and may erase from it meanwhile. Texts, numbers,
 booleans and enums are given through one scratch element filled again for each element (a getter must not keep the
-address of its argument past its return) (DESIGN 1564; its costs as [json::stringify](../json/stringify.md) says). A list's and a set's of the library's
+address of its argument past its return); the costs are those [json::stringify](../json/stringify.md) gives. A list's and a set's of the library's
 (`list`, `forward_list`, `sorted_set`, `set` and the rest held by their nodes) whose elements' writing runs the program's
-code are written over their nodes, each held from the start (package 1576): an element that code erases before its turn
+code are written over their nodes, each held from the start: an element that code erases before its turn
 is not written, one it adds is not written, and the container is found again where it lies after each element (one a
 vector holding its record moved by its growth is written on from there); the element under way gone (erased, or its
 container cleared, or destroyed where the writing finds its place again: a vector holding its record emptied, or grown
-by copying the records while the container is written, its last element's code included) ends the writing in `std::logic_error` (DESIGN
-1514), as [json::stringify](../json/stringify.md) answers. A getter must not destroy the value given to the call, nor erase an element of a container of the program's
+by copying the records while the container is written, its last element's code included) ends the writing in `std::logic_error`,
+as [json::stringify](../json/stringify.md) answers. A getter must not destroy the value given to the call, nor erase an element of a container of the program's
 own being written (its iteration is the program's code), nor assign in its place, the counts unchanged, a record whose
 getter gives a value that cannot be copied by reference to memory the record owns elsewhere, as [from](from.md) says.
 

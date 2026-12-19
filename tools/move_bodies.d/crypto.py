@@ -240,3 +240,9 @@ LAYOUT_HANDLES = [
     ("sgcl/crypto/xmldsig.h", "crypto::xmldsig::verified"),
     ("sgcl/crypto/xts.h", "crypto::aes_xts"),
 ]
+
+# Of LAYOUT_HANDLES, those that hold a std type by value whose layout is the
+# standard library's (asserted under libc++ alone): a std::variant of keys
+LAYOUT_LIBCPP = [
+    "crypto::hpke::public_key",
+]
